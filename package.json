@@ -1,0 +1,19 @@
+{
+  "name": "statchanger",
+  "version": "1.0.0",
+  "description": "StatChanger - 100pt custom stat 1v1 web 3D fighting game",
+  "private": true,
+  "type": "module",
+  "main": "server/server.js",
+  "scripts": {
+    "start": "node server/server.js",
+    "test": "node --test test/*.test.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "three": "0.170.0",
+    "ws": "8.18.0"
+  }
+}

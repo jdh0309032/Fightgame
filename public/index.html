@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#07080d">
+  <title>스탯체인저 StatChanger</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Black+Han+Sans&family=Noto+Sans+KR:wght@400;700;900&family=Orbitron:wght@600;900&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/style.css">
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./vendor/three/build/three.module.js",
+        "three/addons/": "./vendor/three/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+<div id="app">
+  <canvas id="battle-canvas"></canvas>
+  <div id="hud"></div>
+  <div id="touchpad"></div>
+  <button id="pause-btn" class="icon-btn hidden" aria-label="일시정지">❚❚</button>
+
+  <!-- 로딩 -->
+  <section class="screen active" id="screen-boot">
+    <div class="logo"><span>STAT</span><span>CHANGER</span></div>
+    <p class="boot-msg">불러오는 중…</p>
+  </section>
+
+  <!-- 최초 닉네임 -->
+  <section class="screen" id="screen-name">
+    <div class="panel narrow">
+      <div class="logo small"><span>STAT</span><span>CHANGER</span></div>
+      <h2>파이터 등록</h2>
+      <p class="muted">닉네임을 정하세요. (최대 12자, 브라우저에 저장됩니다)</p>
+      <input id="first-name" maxlength="12" placeholder="닉네임" autocomplete="off">
+      <button class="btn primary" id="first-name-ok">시작하기</button>
+    </div>
+  </section>
+
+  <!-- 메인 로비 -->
+  <section class="screen" id="screen-lobby">
+    <header class="lobby-head">
+      <div class="logo small"><span>STAT</span><span>CHANGER</span></div>
+      <div class="profile-card">
+        <div class="pc-name" id="lobby-name"></div>
+        <div class="pc-sub" id="lobby-sub"></div>
+      </div>
+    </header>
+    <div class="lobby-body">
+      <div class="lobby-preview">
+        <canvas id="lobby-canvas"></canvas>
+        <div class="lobby-preset" id="lobby-preset"></div>
+      </div>
+      <nav class="menu">
+        <button class="menu-btn" data-go="custom"><em>1</em><b>스탯 / 닉네임 수정</b><small>100pt 재배분 · 프리셋 저장</small></button>
+        <button class="menu-btn hot" data-go="online"><em>2</em><b>온라인 1v1 멀티</b><small>퀵 매칭 · 커스텀 룸</small></button>
+        <button class="menu-btn" data-go="local"><em>3</em><b>로컬 1v1 대전</b><small>한 키보드로 2인 대전</small></button>
+        <button class="menu-btn" data-go="ai"><em>4</em><b>AI 봇 대전</b><small>Normal · Hard · Nightmare</small></button>
+        <div class="menu-row">
+          <button class="btn ghost" data-go="records">전적</button>
+          <button class="btn ghost" data-go="howto">조작법</button>
+          <button class="btn ghost" data-go="settings">환경설정</button>
+        </div>
+      </nav>
+    </div>
+  </section>
+
+  <!-- 스탯 커스텀 허브 -->
+  <section class="screen" id="screen-custom">
+    <header class="sub-head">
+      <button class="btn ghost back" data-back>← 뒤로</button>
+      <h2 id="custom-title">스탯 커스터마이즈</h2>
+      <div class="presets" id="preset-tabs"></div>
+    </header>
+    <div class="custom-body">
+      <div class="custom-left panel">
+        <div class="name-row" id="custom-name-row">
+          <label>닉네임</label>
+          <input id="custom-name" maxlength="12" autocomplete="off">
+        </div>
+        <canvas id="pentagon" width="300" height="280"></canvas>
+        <div class="remain">남은 포인트 <b id="remain">0</b> / 100</div>
+        <div id="sliders"></div>
+        <div class="quick-row">
+          <button class="btn small ghost" id="stat-reset">초기화</button>
+          <button class="btn small ghost" id="stat-even">균등 배분</button>
+          <button class="btn small ghost" id="stat-random">랜덤</button>
+        </div>
+      </div>
+      <div class="custom-center">
+        <canvas id="preview-canvas"></canvas>
+        <div class="colors" id="colors"></div>
+        <p class="hint">드래그해서 회전</p>
+      </div>
+      <div class="custom-right panel">
+        <h3>해금 스킬 <small>(35pt 이상)</small></h3>
+        <div id="skill-list"></div>
+        <h3>전투 성향</h3>
+        <div id="combat-summary"></div>
+        <div class="custom-actions">
+          <button class="btn" id="custom-save">프리셋 저장</button>
+          <button class="btn primary" id="custom-confirm">확정</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- AI 난이도 -->
+  <section class="screen" id="screen-ai">
+    <header class="sub-head">
+      <button class="btn ghost back" data-back>← 뒤로</button>
+      <h2>AI 봇 대전 — 난이도 선택</h2>
+    </header>
+    <div class="cards">
+      <button class="card" data-diff="normal"><b>NORMAL</b><p>기본 공격 위주의 봇. 스탯·스킬 조합 연습용.</p><span class="clear" data-clear="normal"></span></button>
+      <button class="card" data-diff="hard"><b>HARD</b><p>거리 조절과 히트 확인 콤보를 사용합니다.</p><span class="clear" data-clear="hard"></span></button>
+      <button class="card danger" data-diff="nightmare"><b>NIGHTMARE</b><p>프레임 단위 반응, 후경직 캐치, 가드 붕괴 심리전.</p><span class="clear" data-clear="nightmare"></span></button>
+    </div>
+    <div class="panel narrow ai-opp">
+      <label>봇 스탯</label>
+      <select id="ai-build">
+        <option value="counter">자동 카운터 (내 스탯 분석)</option>
+        <option value="random">랜덤</option>
+        <option value="upper">상체형 파워</option>
+        <option value="agility">민첩형 스피드</option>
+        <option value="defense">방어형 탱커</option>
+        <option value="attack">공격형 에너지</option>
+      </select>
+    </div>
+  </section>
+
+  <!-- 온라인 -->
+  <section class="screen" id="screen-online">
+    <header class="sub-head">
+      <button class="btn ghost back" data-back>← 뒤로</button>
+      <h2>온라인 1v1</h2>
+    </header>
+    <div class="online-body">
+      <div class="panel">
+        <h3>무작위 퀵 매칭</h3>
+        <p class="muted">레이팅이 비슷한 상대와 매칭합니다. 내 레이팅 <b id="my-rating">1000</b></p>
+        <button class="btn primary" id="quick-match">퀵 매칭 시작</button>
+      </div>
+      <div class="panel">
+        <h3>커스텀 룸</h3>
+        <p class="muted">룸 코드를 만들어 친구를 초대하세요.</p>
+        <button class="btn" id="create-room">룸 만들기</button>
+        <div class="join-row">
+          <input id="room-code" maxlength="5" placeholder="코드 입력" autocomplete="off">
+          <button class="btn" id="join-room">참가</button>
+        </div>
+      </div>
+      <div class="panel status-panel">
+        <div id="online-status" class="muted">서버에 연결되지 않음</div>
+        <div id="room-display" class="room-code hidden"></div>
+        <button class="btn ghost hidden" id="online-cancel">취소</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 전적 -->
+  <section class="screen" id="screen-records">
+    <header class="sub-head">
+      <button class="btn ghost back" data-back>← 뒤로</button>
+      <h2>전적 및 기록</h2>
+    </header>
+    <div class="records" id="records"></div>
+  </section>
+
+  <!-- 조작법 -->
+  <section class="screen" id="screen-howto">
+    <header class="sub-head">
+      <button class="btn ghost back" data-back>← 뒤로</button>
+      <h2>조작법 &amp; 시스템</h2>
+    </header>
+    <div class="howto" id="howto"></div>
+  </section>
+
+  <!-- 설정 -->
+  <section class="screen" id="screen-settings">
+    <header class="sub-head">
+      <button class="btn ghost back" data-back>← 뒤로</button>
+      <h2>환경설정</h2>
+    </header>
+    <div class="settings">
+      <div class="panel">
+        <h3>사운드</h3>
+        <label class="row">볼륨 <input type="range" id="set-volume" min="0" max="100"><span id="set-volume-v"></span></label>
+      </div>
+      <div class="panel">
+        <h3>터치패드</h3>
+        <label class="row">표시
+          <select id="set-touch"><option value="auto">자동 (터치 기기)</option><option value="on">항상</option><option value="off">끄기</option></select>
+        </label>
+        <label class="row">투명도 <input type="range" id="set-opacity" min="15" max="100"><span id="set-opacity-v"></span></label>
+      </div>
+      <div class="panel">
+        <h3>로컬 2P 키 배치</h3>
+        <p class="muted">버튼을 누른 뒤 원하는 키를 입력하세요. (텐키리스 대체키 I/O/P, K/L/; 는 항상 동작)</p>
+        <div id="keymap"></div>
+        <button class="btn small ghost" id="keys-reset">기본값으로</button>
+      </div>
+      <div class="panel">
+        <h3>온라인 서버</h3>
+        <p class="muted">비워두면 현재 접속한 서버를 사용합니다. (예: wss://example.com/ws)</p>
+        <input id="set-server" placeholder="ws://…" autocomplete="off">
+      </div>
+      <div class="panel">
+        <h3>데이터</h3>
+        <button class="btn small danger" id="reset-data">모든 로컬 데이터 초기화</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 결과 -->
+  <section class="screen overlay" id="screen-result">
+    <div class="panel narrow result">
+      <h2 id="result-title"></h2>
+      <div id="result-detail"></div>
+      <div class="result-actions">
+        <button class="btn primary" id="result-again">다시 하기</button>
+        <button class="btn" id="result-lobby">로비로</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 일시정지 -->
+  <section class="screen overlay" id="screen-pause">
+    <div class="panel narrow">
+      <h2>일시정지</h2>
+      <button class="btn primary" id="pause-resume">계속하기</button>
+      <button class="btn" id="pause-quit">로비로 나가기</button>
+    </div>
+  </section>
+
+  <div id="toast"></div>
+</div>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
