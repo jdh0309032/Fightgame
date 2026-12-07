@@ -85,10 +85,10 @@ box(PUMP.x - PUMP.r, PUMP.x + PUMP.r, PUMP.z - PUMP.r, PUMP.z + PUMP.r, 3.4 + PU
 box(CUP.x - CUP.r, CUP.x + CUP.r, CUP.z - CUP.r, CUP.z + CUP.r, 3.4 + CUP.h, 'solid', 3);
 
 // bathtub with soapy foam inside; a wooden step to get in
-box(6, 7.6, -26, -12, TUB.rimY, 'porcelain');
-box(18.4, 20, -26, -12, TUB.rimY, 'porcelain');
-box(7.6, 18.4, -26, -24.4, TUB.rimY, 'porcelain');
-box(7.6, 18.4, -13.6, -12, TUB.rimY, 'porcelain');
+box(6, 7.6, -26, -12, TUB.rimY, 'marble');
+box(18.4, 20, -26, -12, TUB.rimY, 'marble');
+box(7.6, 18.4, -26, -24.4, TUB.rimY, 'marble');
+box(7.6, 18.4, -13.6, -12, TUB.rimY, 'marble');
 box(7.6, 18.4, -24.4, -13.6, TUB.floorY, 'soap');
 box(3.5, 6, -20, -16.5, 1.2, 'wood');
 
@@ -203,15 +203,6 @@ function speckle(g: CanvasRenderingContext2D, S: number, rnd: () => number, n: n
   }
   g.globalAlpha = 1;
 }
-function tiles(g: CanvasRenderingContext2D, S: number, rnd: () => number, n: number, h: number, s: number, l: number, grout: string) {
-  g.fillStyle = grout; g.fillRect(0, 0, S, S);
-  const t = S / n;
-  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
-    const gr = g.createLinearGradient(i * t, j * t, (i + 1) * t, (j + 1) * t);
-    gr.addColorStop(0, hsl(h, s, l + 4 + rnd() * 3)); gr.addColorStop(1, hsl(h, s, l - 3 + rnd() * 3));
-    g.fillStyle = gr; g.fillRect(i * t + 2, j * t + 2, t - 4, t - 4);
-  }
-}
 function bubbles(g: CanvasRenderingContext2D, S: number, rnd: () => number, n: number, rmax: number, a: number) {
   g.strokeStyle = `rgba(255,255,255,${a})`; g.lineWidth = 1.5;
   for (let i = 0; i < n; i++) {
@@ -221,79 +212,130 @@ function bubbles(g: CanvasRenderingContext2D, S: number, rnd: () => number, n: n
   }
 }
 
+/** Marble veins: wandering, branching strokes. */
+function veins(g: CanvasRenderingContext2D, S: number, rnd: () => number, n: number, color: string, w0: number) {
+  g.lineCap = 'round';
+  for (let c = 0; c < n; c++) {
+    let x = rnd() * S, y = rnd() * S, a = rnd() * Math.PI * 2;
+    const len = 30 + rnd() * 60;
+    g.strokeStyle = color; g.globalAlpha = 0.25 + rnd() * 0.6; g.lineWidth = w0 * (0.3 + rnd());
+    g.beginPath(); g.moveTo(x, y);
+    for (let k = 0; k < len; k++) {
+      a += (rnd() - 0.5) * 0.5; x += Math.cos(a) * 4; y += Math.sin(a) * 4;
+      g.lineTo(x, y);
+      if (rnd() < 0.04) { g.stroke(); g.lineWidth *= 0.6; g.beginPath(); g.moveTo(x, y); }
+    }
+    g.stroke();
+  }
+  g.globalAlpha = 1;
+}
+function slabs(g: CanvasRenderingContext2D, S: number, n: number, grout: string, gw: number) {
+  g.strokeStyle = grout; g.lineWidth = gw;
+  for (let i = 0; i <= n; i++) {
+    g.beginPath(); g.moveTo(i * S / n, 0); g.lineTo(i * S / n, S); g.stroke();
+    g.beginPath(); g.moveTo(0, i * S / n); g.lineTo(S, i * S / n); g.stroke();
+  }
+}
+function cloud(g: CanvasRenderingContext2D, S: number, rnd: () => number, n: number, color: string, a: number, r: number) {
+  for (let i = 0; i < n; i++) {
+    const x = rnd() * S, y = rnd() * S, rr = r * (0.4 + rnd());
+    const gr = g.createRadialGradient(x, y, 0, x, y, rr);
+    gr.addColorStop(0, color); gr.addColorStop(1, 'rgba(0,0,0,0)');
+    g.globalAlpha = a * rnd(); g.fillStyle = gr; g.fillRect(x - rr, y - rr, rr * 2, rr * 2);
+  }
+  g.globalAlpha = 1;
+}
+
 const PAINT: Record<Surface, Painter> = {
-  tile(g, S, rnd) { tiles(g, S, rnd, 4, 205, 14, 80, '#7d8792'); speckle(g, S, rnd, 300, 205, 10, 74, 10, 1.2); },
-  wet(g, S, rnd) {
-    tiles(g, S, rnd, 4, 200, 14, 82, '#8c96a0');
-    g.fillStyle = 'rgba(120,180,230,.35)'; g.fillRect(0, 0, S, S);
-    g.strokeStyle = 'rgba(255,255,255,.6)'; g.lineWidth = 2;
-    for (let i = 0; i < 10; i++) { const x = rnd() * S, y = rnd() * S; g.beginPath(); g.ellipse(x, y, 8 + rnd() * 20, 3 + rnd() * 6, rnd() * 3, 0, 4); g.stroke(); }
+  // nero marquina floor: big black slabs, white veins, hairline brass-dark grout
+  tile(g, S, rnd) {
+    g.fillStyle = '#121316'; g.fillRect(0, 0, S, S);
+    cloud(g, S, rnd, 40, 'rgba(70,72,80,1)', 0.5, 90);
+    veins(g, S, rnd, 16, '#e8e4dc', 2.2);
+    slabs(g, S, 2, '#3a3226', 3);
   },
-  mat(g, S, rnd) { g.fillStyle = '#3a9e95'; g.fillRect(0, 0, S, S); speckle(g, S, rnd, 3500, 172, 45, 42, 24, 2.2); },
-  porcelain(g, S) { const gr = g.createLinearGradient(0, 0, 0, S); gr.addColorStop(0, '#ffffff'); gr.addColorStop(1, '#e4e9ee'); g.fillStyle = gr; g.fillRect(0, 0, S, S); },
+  wet(g, S, rnd) {
+    g.fillStyle = '#0f1216'; g.fillRect(0, 0, S, S);
+    cloud(g, S, rnd, 40, 'rgba(70,90,110,1)', 0.6, 90);
+    veins(g, S, rnd, 12, '#dfe8ee', 2);
+    slabs(g, S, 2, '#2a2c2e', 3);
+    g.strokeStyle = 'rgba(200,230,255,.35)'; g.lineWidth = 3;
+    for (let i = 0; i < 10; i++) { g.beginPath(); g.ellipse(rnd() * S, rnd() * S, 20 + rnd() * 50, 6 + rnd() * 14, rnd() * 3, 0, 4); g.stroke(); }
+  },
+  mat(g, S, rnd) { g.fillStyle = '#3b3c40'; g.fillRect(0, 0, S, S); speckle(g, S, rnd, 9000, 220, 4, 30, 18, 2.2); },
+  porcelain(g, S) { const gr = g.createLinearGradient(0, 0, 0, S); gr.addColorStop(0, '#ffffff'); gr.addColorStop(1, '#eceff2'); g.fillStyle = gr; g.fillRect(0, 0, S, S); },
   water(g, S, rnd) {
     const gr = g.createRadialGradient(S / 2, S / 2, 4, S / 2, S / 2, S * 0.7);
     gr.addColorStop(0, '#3b7fb8'); gr.addColorStop(1, '#8fd0f0');
     g.fillStyle = gr; g.fillRect(0, 0, S, S);
     g.strokeStyle = 'rgba(255,255,255,.45)'; g.lineWidth = 2;
-    for (let i = 0; i < 6; i++) { g.beginPath(); g.arc(S / 2, S / 2, 20 + i * 20 + rnd() * 6, rnd() * 6, rnd() * 6 + 2); g.stroke(); }
+    for (let i = 0; i < 6; i++) { g.beginPath(); g.arc(S / 2, S / 2, 20 + i * 40 + rnd() * 6, rnd() * 6, rnd() * 6 + 2); g.stroke(); }
   },
-  soap(g, S, rnd) { g.fillStyle = '#f3b6cf'; g.fillRect(0, 0, S, S); speckle(g, S, rnd, 600, 330, 60, 85, 10, 2); bubbles(g, S, rnd, 40, 14, 0.8); },
+  soap(g, S, rnd) { g.fillStyle = '#e9e1f2'; g.fillRect(0, 0, S, S); speckle(g, S, rnd, 900, 270, 30, 90, 8, 2); bubbles(g, S, rnd, 60, 20, 0.85); },
+  // smoked walnut
   wood(g, S, rnd) {
-    const n = 4, w = S / n;
+    const n = 5, w = S / n;
     for (let i = 0; i < n; i++) {
-      g.fillStyle = hsl(30, 40, 42 + rnd() * 10); g.fillRect(0, i * w, S, w);
-      g.strokeStyle = 'rgba(60,30,10,.35)'; g.lineWidth = 1;
-      for (let k = 0; k < 7; k++) {
+      g.fillStyle = hsl(24, 32, 20 + rnd() * 6); g.fillRect(0, i * w, S, w);
+      g.strokeStyle = 'rgba(10,5,2,.45)'; g.lineWidth = 1.2;
+      for (let k = 0; k < 14; k++) {
         const y = i * w + rnd() * w;
         g.beginPath(); g.moveTo(0, y);
-        for (let x = 0; x <= S; x += 16) g.lineTo(x, y + Math.sin(x * 0.05 + k) * 2);
+        for (let x = 0; x <= S; x += 16) g.lineTo(x, y + Math.sin(x * 0.03 + k * 1.7) * 3);
         g.stroke();
       }
-      g.fillStyle = 'rgba(40,20,5,.6)'; g.fillRect(0, i * w, S, 2);
+      g.fillStyle = 'rgba(255,220,170,.05)'; g.fillRect(0, i * w + 2, S, w * 0.3);
+      g.fillStyle = 'rgba(0,0,0,.7)'; g.fillRect(0, i * w, S, 2);
     }
   },
   towel(g, S, rnd) {
-    g.fillStyle = '#f2a541'; g.fillRect(0, 0, S, S);
-    g.fillStyle = '#fff3dc'; g.fillRect(0, S * 0.18, S, S * 0.08); g.fillRect(0, S * 0.74, S, S * 0.08);
-    speckle(g, S, rnd, 4000, 35, 60, 70, 30, 1.6);
+    g.fillStyle = '#e9e2d6'; g.fillRect(0, 0, S, S);
+    g.fillStyle = '#c9b89a'; g.fillRect(0, S * 0.16, S, S * 0.05); g.fillRect(0, S * 0.79, S, S * 0.05);
+    speckle(g, S, rnd, 9000, 38, 20, 82, 16, 1.6);
   },
+  // calacatta: warm white, soft grey and gold veins
   marble(g, S, rnd) {
-    g.fillStyle = '#eceae6'; g.fillRect(0, 0, S, S);
-    g.strokeStyle = 'rgba(120,120,130,.35)';
-    for (let c = 0; c < 9; c++) {
-      g.lineWidth = 0.5 + rnd() * 2;
-      g.beginPath(); let x = rnd() * S, y = rnd() * S; g.moveTo(x, y);
-      for (let k = 0; k < 10; k++) { x += (rnd() - 0.3) * 40; y += (rnd() - 0.5) * 30; g.lineTo(x, y); }
-      g.stroke();
-    }
+    g.fillStyle = '#efebe4'; g.fillRect(0, 0, S, S);
+    cloud(g, S, rnd, 30, 'rgba(200,192,180,1)', 0.5, 120);
+    veins(g, S, rnd, 10, '#8d8a86', 3);
+    veins(g, S, rnd, 6, '#b8975a', 1.6);
   },
-  wall(g, S, rnd) { tiles(g, S, rnd, 3, 190, 30, 78, '#c9d3d8'); },
+  // warm greige limestone, large format
+  wall(g, S, rnd) {
+    g.fillStyle = '#6f675e'; g.fillRect(0, 0, S, S);
+    cloud(g, S, rnd, 60, 'rgba(140,128,112,1)', 0.45, 80);
+    speckle(g, S, rnd, 2500, 30, 10, 45, 16, 1.2);
+    g.strokeStyle = '#3e3933'; g.lineWidth = 3;
+    g.beginPath(); g.moveTo(0, S / 2); g.lineTo(S, S / 2); g.moveTo(0, 1); g.lineTo(S, 1); g.moveTo(S / 2, 0); g.lineTo(S / 2, S / 2); g.stroke();
+  },
   solid(g, S) { g.fillStyle = '#ffffff'; g.fillRect(0, 0, S, S); },
   glass(g, S) { g.fillStyle = '#cfe8f2'; g.fillRect(0, 0, S, S); },
   scale(g, S) {
-    g.fillStyle = '#e9eef2'; g.fillRect(0, 0, S, S);
-    g.fillStyle = '#1d2a33'; g.beginPath(); g.roundRect(S * 0.3, S * 0.12, S * 0.4, S * 0.16, 8); g.fill();
-    g.fillStyle = '#7dfcc0'; g.font = `bold ${S * 0.1}px monospace`; g.textAlign = 'center'; g.fillText('00.0', S / 2, S * 0.24);
+    g.fillStyle = '#16181b'; g.fillRect(0, 0, S, S);
+    const gr = g.createLinearGradient(0, 0, S, S); gr.addColorStop(0, 'rgba(255,255,255,.12)'); gr.addColorStop(0.5, 'rgba(255,255,255,0)');
+    g.fillStyle = gr; g.fillRect(0, 0, S, S);
+    g.fillStyle = '#7dfcc0'; g.font = `bold ${S * 0.09}px monospace`; g.textAlign = 'center'; g.fillText('0.250', S / 2, S * 0.2);
   },
   wicker(g, S, rnd) {
-    g.fillStyle = '#a77b46'; g.fillRect(0, 0, S, S);
-    const n = 8, t = S / n;
+    g.fillStyle = '#3b2a1c'; g.fillRect(0, 0, S, S);
+    const n = 10, t = S / n;
     for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
-      g.fillStyle = hsl(32, 45, 40 + ((i + j) % 2) * 10 + rnd() * 6);
+      g.fillStyle = hsl(28, 35, 24 + ((i + j) % 2) * 8 + rnd() * 5);
       if ((i + j) % 2) g.fillRect(i * t + 1, j * t + t * 0.2, t - 2, t * 0.6); else g.fillRect(i * t + t * 0.2, j * t + 1, t * 0.6, t - 2);
     }
   },
 };
 
-const ROUGH: Record<Surface, number> = { tile: 0.35, wet: 0.06, mat: 0.95, porcelain: 0.12, water: 0.04, soap: 0.3, wood: 0.7, towel: 0.95, marble: 0.2, solid: 0.2, glass: 0.05, scale: 0.25, wicker: 0.9, wall: 0.3 };
-const TILE: Record<Surface, number> = { tile: 5, wet: 3, mat: 1.5, porcelain: 4, water: 2.4, soap: 2, wood: 1.6, towel: 2.2, marble: 4, solid: 2, glass: 2, scale: 5.5, wicker: 1.6, wall: 3 };
+const ROUGH: Record<Surface, number> = { tile: 0.12, wet: 0.04, mat: 0.98, porcelain: 0.1, water: 0.04, soap: 0.35, wood: 0.5, towel: 0.98, marble: 0.14, solid: 0.2, glass: 0.05, scale: 0.08, wicker: 0.9, wall: 0.7 };
+const TILE: Record<Surface, number> = { tile: 9, wet: 9, mat: 3, porcelain: 4, water: 2.4, soap: 3, wood: 3, towel: 3, marble: 7, solid: 2, glass: 2, scale: 5.5, wicker: 2.4, wall: 9 };
 /** Collision-only: these get a proper mesh in gimmicks.ts. */
 const HIDDEN = new Set<Surface>(['solid', 'glass']);
 const ROUNDED = new Set<Surface>(['porcelain', 'soap', 'water']);
+const POLISHED = new Set<Surface>(['tile', 'wet', 'marble', 'porcelain', 'scale']);
+const PLUSH = new Set<Surface>(['mat', 'towel', 'wicker', 'wall', 'wood']);
 
 function makeMaterial(kind: Surface, seed: number) {
-  const S = 256;
+  const S = 512;
   const c = document.createElement('canvas');
   c.width = c.height = S;
   const g = c.getContext('2d')!;
@@ -301,9 +343,15 @@ function makeMaterial(kind: Surface, seed: number) {
   const t = new THREE.CanvasTexture(c);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 4;
-  const glossy = kind === 'porcelain' || kind === 'water' || kind === 'wet' || kind === 'marble' || kind === 'tile' || kind === 'wall';
-  return new THREE.MeshStandardMaterial({ map: t, roughness: ROUGH[kind], metalness: 0, envMapIntensity: glossy ? 1.2 : 0.6 });
+  t.anisotropy = 8;
+  const m = new THREE.MeshPhysicalMaterial({ map: t, roughness: ROUGH[kind], metalness: 0, envMapIntensity: POLISHED.has(kind) ? 1.4 : 0.5 });
+  if (POLISHED.has(kind)) { m.clearcoat = 1; m.clearcoatRoughness = 0.04; }
+  if (PLUSH.has(kind)) {
+    // the same picture as a bump map: grout lines, pile and grain catch the light
+    const b = new THREE.CanvasTexture(c); b.wrapS = b.wrapT = THREE.RepeatWrapping;
+    m.bumpMap = b; m.bumpScale = kind === 'wall' ? 1.5 : 3;
+  }
+  return m;
 }
 
 export function buildArenaMeshes(scene: THREE.Scene): void {
@@ -343,7 +391,19 @@ export function buildArenaMeshes(scene: THREE.Scene): void {
     scene.add(m);
   }
 
-  const under = new THREE.Mesh(new THREE.PlaneGeometry(160, 160), new THREE.MeshStandardMaterial({ color: 0x1b1f26, roughness: 1 }));
+  // dark skirting with a warm LED strip along the foot of every wall, and under the floating vanity
+  const skirt = new THREE.MeshStandardMaterial({ color: 0x1a1714, roughness: 0.5 });
+  const led = new THREE.MeshBasicMaterial({ color: 0xffc98a });
+  const strip = (w: number, d: number, x: number, z: number, glowY: number) => {
+    const sk = new THREE.Mesh(new THREE.BoxGeometry(w, 0.5, d), skirt); sk.position.set(x, 0.25, z); scene.add(sk);
+    const l = new THREE.Mesh(new THREE.BoxGeometry(w === 0.12 ? 0.04 : w, 0.06, d === 0.12 ? 0.04 : d), led); l.position.set(x, glowY, z); scene.add(l);
+  };
+  strip(0.12, ROOM.z * 2, -ROOM.x + 0.06, 0, 0.53);
+  strip(0.12, ROOM.z * 2, ROOM.x - 0.06, 0, 0.53);
+  strip(ROOM.x * 2, 0.12, 0, ROOM.z - 0.06, 0.53);
+  const under2 = new THREE.Mesh(new THREE.BoxGeometry(13.8, 0.05, 0.05), led); under2.position.set(13, 0.1, 17.95); scene.add(under2);
+
+  const under = new THREE.Mesh(new THREE.PlaneGeometry(200, 200), new THREE.MeshStandardMaterial({ color: 0x0b0c0e, roughness: 1 }));
   under.rotation.x = -Math.PI / 2; under.position.y = -0.05;
   scene.add(under);
 }

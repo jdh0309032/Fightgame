@@ -26,14 +26,15 @@ renderer.shadowMap.type = THREE.PCFShadowMap;
 document.body.prepend(renderer.domElement);
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x141a24);
-scene.fog = new THREE.Fog(0x141a24, 55, 120);
+scene.background = new THREE.Color(0x0b0c0e);
+scene.fog = new THREE.Fog(0x0b0c0e, 70, 140);
 const pmrem = new THREE.PMREMGenerator(renderer);
 scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-scene.environmentIntensity = 0.7;
+scene.environmentIntensity = 0.45;
 
-scene.add(new THREE.HemisphereLight(0xcfe4ff, 0x30283a, 0.8));
-const sun = new THREE.DirectionalLight(0xffffff, 2.2);
+scene.add(new THREE.HemisphereLight(0xffe9d2, 0x1a1512, 0.35));
+// soft daylight from the frosted window, then warm downlights pooling on the dark floor
+const sun = new THREE.DirectionalLight(0xfff1e0, 1.3);
 sun.position.set(-14, 36, -16);
 sun.target.position.set(0, 0, 0);
 sun.castShadow = true;
@@ -41,10 +42,12 @@ sun.shadow.mapSize.set(2048, 2048);
 Object.assign(sun.shadow.camera, { left: -32, right: 32, top: 38, bottom: -38, near: 1, far: 100 });
 sun.shadow.bias = -0.0005;
 scene.add(sun, sun.target);
-// warm ceiling lamp over the middle of the bathroom
-const lamp = new THREE.PointLight(0xffe2b8, 70, 60, 1.6);
-lamp.position.set(0, 16, 4);
-scene.add(lamp);
+for (const [x, z] of [[-12, 19], [13, 21], [13, -19], [-14, -20], [0, 4], [0, -12]]) {
+  const spot = new THREE.SpotLight(0xffc98f, 900, 34, 0.62, 0.75, 1.8);
+  spot.position.set(x, 18, z);
+  spot.target.position.set(x, 0, z);
+  scene.add(spot, spot.target);
+}
 
 buildArenaMeshes(scene);
 const gimmicks = new Gimmicks(scene);
@@ -233,8 +236,8 @@ function updateCamera(dt: number, snap = false) {
   const aspect = window.innerWidth / window.innerHeight;
   camera.aspect = aspect;
   const tanV = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
-  const halfW = 7.2;                          // keep both lower-floor drop-offs in view
-  const dist = THREE.MathUtils.clamp(halfW / (tanV * aspect), 17, 34);
+  const halfW = 11.5 + 2.5 * Math.min(player.scale, 3); // wide enough to see who's coming; bigger slimes see further
+  const dist = THREE.MathUtils.clamp(halfW / (tanV * aspect), 22, 60);
   let tx = camTarget.x, ty = camTarget.y, tz = camTarget.z;
   if (player.alive) {
     tx = player.com[0] * 0.6; // lean toward arena centre so both sides stay visible

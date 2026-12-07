@@ -4,7 +4,9 @@ import { flowFromSlime } from './absorb';
 export type CombatKind = 'pounce' | 'swallow' | 'bite' | 'bump';
 export interface CombatEvent { kind: CombatKind; winner: Slime; loser: Slime; amount: number; killed: boolean }
 
-const FRONT_COS = Math.cos(Math.PI / 4); // ±45°
+const FRONT_COS = Math.cos(Math.PI / 6); // ±30°
+const SWALLOW_RATIO = 1.5;   // head-on / engulf: this much bigger to swallow whole
+const CHOMP_SHARE = 0.35;    // head-on, a bit bigger: takes a mouthful only
 const BITE_SHARE = 0.25;
 const BITE_COOLDOWN = 1.3;
 const pairCooldown = new Map<string, number>();
@@ -25,12 +27,19 @@ function contacts(a: Slime, b: Slime): number {
   return n;
 }
 
-/** Is `b` inside `a`'s ±45° front cone (horizontal)? */
+/**
+ * Is `b` in `a`'s mouth? Inside a ±30° cone AND within a mouth whose width doesn't grow with `a`:
+ * a big body's front arc is long, so without this anything touching its flank would count as "in front".
+ */
 function faces(a: Slime, b: Slime): boolean {
   const dx = b.com[0] - a.com[0], dz = b.com[2] - a.com[2];
   const d = Math.hypot(dx, dz);
   if (d < 1e-4) return false;
-  return (dx * a.dirX + dz * a.dirZ) / d >= FRONT_COS;
+  const along = dx * a.dirX + dz * a.dirZ;
+  if (along / d < FRONT_COS) return false;
+  const lateral = Math.abs(dx * a.dirZ - dz * a.dirX);
+  const mouth = 0.45 + 0.35 * Math.min(a.radius, 1.2) + b.radius * 0.5;
+  return lateral < mouth;
 }
 
 /** Share of `top`'s nodes that sit horizontally over `bottom`'s footprint. */
@@ -98,7 +107,7 @@ export function resolveCombat(slimes: Slime[], dt: number, out: CombatEvent[]) {
       // 0) engulfed: one body is sitting right inside the other -> the bigger one just swallows it
       const hd = Math.hypot(a.com[0] - b.com[0], a.com[2] - b.com[2]);
       const big0 = a.mass >= b.mass ? a : b, small0 = big0 === a ? b : a;
-      if (hd < big0.radius * 0.6 && Math.abs(a.com[1] - b.com[1]) < big0.radius && big0.mass > small0.mass * 1.1) {
+      if (hd < big0.radius * 0.6 && Math.abs(a.com[1] - b.com[1]) < big0.radius && big0.mass > small0.mass * SWALLOW_RATIO) {
         take(big0, small0, small0.mass, 'swallow', out);
         pairCooldown.set(key, 0.5);
         continue;
@@ -121,7 +130,8 @@ export function resolveCombat(slimes: Slime[], dt: number, out: CombatEvent[]) {
       // 2) head-on
       if (af && bf) {
         const big = a.mass >= b.mass ? a : b, small = big === a ? b : a;
-        if (big.mass > small.mass * 1.1) take(big, small, small.mass, 'swallow', out);
+        if (big.mass > small.mass * SWALLOW_RATIO) take(big, small, small.mass, 'swallow', out);
+        else if (big.mass > small.mass * 1.1) { take(big, small, small.mass * CHOMP_SHARE, 'bite', out); shove(big, small, 3.4); }
         else { shove(a, b, 3.2); out.push({ kind: 'bump', winner: a, loser: b, amount: 0, killed: false }); }
         pairCooldown.set(key, 0.5);
         continue;
