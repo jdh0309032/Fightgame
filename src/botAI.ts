@@ -1,10 +1,7 @@
 import type { Slime } from './xpbd';
 
 /** High spots to lurk on (vanity counter, toilet rim). */
-import { ZONE } from './arena';
-const { vanity: OV, toilet: OT } = ZONE;
-const PERCHES: [number, number][] = ([[7.4, 21, OV], [9.5, 19, OV], [17.5, 21, OV], [13, 19, OV], [16.5, 25, OV], [-14.3, 19.5, OT], [-9.7, 19.5, OT]] as const)
-  .map(([x, z, o]) => [x + o[0], z + o[1]]);
+const PERCHES: [number, number][] = [[10, 34.5], [12, 33.4], [20, 33.4], [22.5, 34.5], [16, 37.4], [-15.6, 32.2], [-12.4, 32.2]];
 
 export type Persona = 'biter' | 'pouncer' | 'collector';
 export interface Pellet { x: number; y: number; z: number; alive: boolean }

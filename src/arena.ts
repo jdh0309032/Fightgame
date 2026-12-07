@@ -51,106 +51,108 @@ function ramp(x0: number, x1: number, z0: number, y0: number, z1: number, y1: nu
 // y up; the camera sits at -z looking toward +z. Slimes are tiny: a toilet is a building.
 
 /** Inner room bounds (hard limit for every node). */
-export const ROOM = { x: 30, z: 38, y: 16 };
-
-/**
- * Fixture groups sit against their walls; each group's local layout is written in the coordinates
- * it was designed in and shifted out by its zone offset, so the open floor in the middle stays big.
- */
-export const ZONE = {
-  toilet: [-8, 12], vanity: [10, 12], tub: [10, -12], shower: [-10, -12], left: [-10, 0], right: [10, 0], back: [0, 12],
-} as const satisfies Record<string, readonly [number, number]>;
-type Off = readonly [number, number];
-const at = (o: Off, x: number, z: number) => [x + o[0], z + o[1]] as const;
-const rect = (o: Off, x0: number, x1: number, z0: number, z1: number) => [x0 + o[0], x1 + o[0], z0 + o[1], z1 + o[1]] as const;
-const zbox = (o: Off, x0: number, x1: number, z0: number, z1: number, top: number, surf: Surface, bottom = -3) =>
-  box(x0 + o[0], x1 + o[0], z0 + o[1], z1 + o[1], top, surf, bottom);
-const { toilet: OT, vanity: OV, tub: OB, shower: OS, left: OL, right: OR, back: OK } = ZONE;
+/** Real proportions: 1 m = 10 units. A 6 x 7.6 m bathroom with a 2.6 m ceiling. */
+export const ROOM = { x: 30, z: 38, y: 26 };
+export const WALL_H = 24;
 
 /** Gimmick anchors, shared with gimmicks.ts. Rects are [x0, x1, z0, z1]. */
-export const TOILET = { center: at(OT, -12, 19.5), bowl: rect(OT, -13.6, -10.4, 17, 22), waterY: 0.6, rimY: 2, pedal: rect(OT, -7.9, -5.7, 22, 24.2) };
-export const SINK = { basin: rect(OV, 11, 15, 20, 24), floorY: 2.3, drain: at(OV, 13, 22), outlet: at(OV, 13, 17.1) };
-export const TUB = { inner: rect(OB, 7.6, 18.4, -24.4, -13.6), floorY: 0.45, rimY: 2.4 };
-export const SHOWER = { area: rect(OS, -20, -8, -26, -14), drain: at(OS, -14, -20), head: at(OS, -19.4, -24.5) };
+export const TOILET = {
+  center: [-14, 32.2] as const, outer: [-15.9, -12.1, 29, 35.5] as const, bowl: [-15.3, -12.7, 29.8, 34.6] as const,
+  waterY: 2.4, rimY: 4, tankTop: 8, pedal: [-10.4, -8.6, 34.2, 36.4] as const,
+};
+export const SINK = { basin: [13.5, 18.5, 33.2, 36.8] as const, floorY: 6.9, topY: 8.5, underY: 4, drain: [16, 35] as const, outlet: [16, 32.2] as const };
+export const VANITY = [8, 24, 32.5, 38] as const;
+export const TUB = { outer: [8, 25, -38, -30.5] as const, inner: [9, 24, -37, -31.5] as const, floorY: 1, rimY: 5.5 };
+export const SHOWER = { area: [-30, -18, -38, -26] as const, drain: [-24, -32] as const, head: [-29.4, -34] as const, glassH: 20 };
 export const FLOOR_DRAIN = SHOWER.drain;
-export const DRYER = { at: at(OR, 18.2, -4), zone: [-2, 26.1, -6.2, -1.8] as const, dir: -1 };
-export const TP_ROLL = { x0: -3.3, x1: 0.7, z: 19.2, r: 0.8 };
-export const TRASH = { x: -27.4, z: -14, r: 1.4, h: 4.5 };
-export const PUMP = { x: 28.2, z: 36.4, r: 0.7, h: 2.3 };   // soap pump on the vanity (h above the counter)
-export const CUP = { x: 18.4, z: 36.6, r: 0.65, h: 1.8 };
+export const DRYER = { at: [28.1, -4] as const, zone: [-2, 26.7, -6.2, -1.8] as const, dir: -1 };
+export const DOOR = { z: -3.5, w: 9, h: 21 };
+export const TP_ROLL = { x0: -1, x1: 0, z: 19, r: 0.6 };
+export const TRASH = { x: -26.5, z: -14, r: 1.3, h: 3.2 };
+export const PUMP = { x: 22.4, z: 36.7, r: 0.4, h: 1.9 };   // soap pump on the vanity (h above the counter)
+export const CUP = { x: 9.8, z: 36.9, r: 0.4, h: 1.1 };
 
 // floor accents first: on ties the first block wins the floor contact
-zbox(OS, -20, -8, -26, -14, 0.02, 'wet', -0.5);      // shower floor: slick
+box(...SHOWER.area, 0.02, 'wet', -0.5);               // shower floor: slick
 box(-1.7, 4.3, -2, 2, 0.02, 'wet', -0.5);            // puddles
 box(12.5, 17.5, 10.9, 13.9, 0.02, 'wet', -0.5);
-box(-1.4, 6.6, -15.45, -9.95, 0.08, 'mat', -0.5);    // bath mat: grippy
-box(-7.9, -6.1, -7.85, -3.85, 0.35, 'towel', -0.5);  // slippers
-box(-4.7, -2.9, -8.2, -4.2, 0.35, 'towel', -0.5);
-box(-4.35, 1.15, 5.85, 10.35, 0.5, 'scale', -0.5);   // bathroom scale
+box(12.5, 20.5, -15.5, -10.5, 0.08, 'mat', -0.5);    // bath mat in front of the tub: grippy
+box(-7, -6, -6, -3.2, 0.3, 'towel', -0.5);           // slippers (28 cm)
+box(-5.4, -4.4, -6.4, -3.6, 0.3, 'towel', -0.5);
+box(-3, 0, 6, 9, 0.35, 'scale', -0.5);               // bathroom scale (30 cm)
 box(-ROOM.x, ROOM.x, -ROOM.z, ROOM.z, 0, 'tile');
 
-// toilet: tank against the back wall, hollow bowl with a water floor (a trap for small slimes)
-zbox(OT, -15, -9, 23.5, 26, 6, 'porcelain');
-zbox(OT, -15, -13.6, 15.5, 23.5, TOILET.rimY, 'solid');
-zbox(OT, -10.4, -9, 15.5, 23.5, TOILET.rimY, 'solid');
-zbox(OT, -13.6, -10.4, 15.5, 17, TOILET.rimY, 'solid');
-zbox(OT, -13.6, -10.4, 22, 23.5, TOILET.rimY, 'solid');
-zbox(OT, -13.6, -10.4, 17, 22, TOILET.waterY, 'solid');
-zbox(OT, -8.6, -6, 17.5, 21, 1, 'wood');             // step stool up to the rim
-zbox(OT, -18.4, -16.4, 16, 18, 3.6, 'solid');        // toilet brush holder
+// toilet (38 x 70 cm, rim at 40 cm): tank against the back wall, hollow bowl with a water floor
+{
+  const [ox0, ox1, oz0, oz1] = TOILET.outer, [bx0, bx1, bz0, bz1] = TOILET.bowl, r = TOILET.rimY;
+  box(-16.5, -11.5, oz1, ROOM.z, TOILET.tankTop, 'porcelain');
+  box(ox0, bx0, oz0, oz1, r, 'solid');
+  box(bx1, ox1, oz0, oz1, r, 'solid');
+  box(bx0, bx1, oz0, bz0, r, 'solid');
+  box(bx0, bx1, bz1, oz1, r, 'solid');
+  box(bx0, bx1, bz0, bz1, TOILET.waterY, 'solid');
+}
+ramp(-15.4, -12.6, 18.5, 0, TOILET.outer[2], TOILET.rimY, 'wood', 0.8); // a sloped wooden step board up to the rim
+box(-19.2, -17.8, 35.6, 37, 3.8, 'solid');           // toilet brush holder
 
-// vanity: marble counter with a sunken basin; a towel hangs down to the floor as a ramp
-zbox(OV, 6, 11, 18, 26, 3.4, 'marble'); hide();
-zbox(OV, 15, 20, 18, 26, 3.4, 'marble'); hide();
-zbox(OV, 11, 15, 18, 20, 3.4, 'marble'); hide();
-zbox(OV, 11, 15, 24, 26, 3.4, 'marble'); hide();
-zbox(OV, 11, 15, 20, 24, SINK.floorY, 'porcelain'); hide();
-ramp(6.2 + OV[0], 8.8 + OV[0], 6 + OV[1], 0, 18 + OV[1], 3.4, 'towel', 1.2);
-box(PUMP.x - PUMP.r, PUMP.x + PUMP.r, PUMP.z - PUMP.r, PUMP.z + PUMP.r, 3.4 + PUMP.h, 'solid', 3);
-box(CUP.x - CUP.r, CUP.x + CUP.r, CUP.z - CUP.r, CUP.z + CUP.r, 3.4 + CUP.h, 'solid', 3);
+// floating vanity (1.6 m, counter at 85 cm) with an undermount basin; slimes can pass underneath
+{
+  const [vx0, vx1, vz0, vz1] = VANITY, [sx0, sx1, sz0, sz1] = SINK.basin, t = SINK.topY, u = SINK.underY;
+  box(vx0, sx0, vz0, vz1, t, 'marble', u); hide();
+  box(sx1, vx1, vz0, vz1, t, 'marble', u); hide();
+  box(sx0, sx1, vz0, sz0, t, 'marble', u); hide();
+  box(sx0, sx1, sz1, vz1, t, 'marble', u); hide();
+  box(sx0, sx1, sz0, sz1, SINK.floorY, 'porcelain', u); hide();
+}
+ramp(9, 11.6, 12, 0, VANITY[2], SINK.topY, 'towel', 1.2); // a long bath towel trailing to the floor
+box(PUMP.x - PUMP.r, PUMP.x + PUMP.r, PUMP.z - PUMP.r, PUMP.z + PUMP.r, SINK.topY + PUMP.h, 'solid', 7);
+box(CUP.x - CUP.r, CUP.x + CUP.r, CUP.z - CUP.r, CUP.z + CUP.r, SINK.topY + CUP.h, 'solid', 7);
 
-// bathtub with soapy foam inside; a wooden step to get in
-zbox(OB, 6, 7.6, -26, -12, TUB.rimY, 'porcelain'); hide();
-zbox(OB, 18.4, 20, -26, -12, TUB.rimY, 'porcelain'); hide();
-zbox(OB, 7.6, 18.4, -26, -24.4, TUB.rimY, 'porcelain'); hide();
-zbox(OB, 7.6, 18.4, -13.6, -12, TUB.rimY, 'porcelain'); hide();
-zbox(OB, 7.6, 18.4, -24.4, -13.6, TUB.floorY, 'soap');
-zbox(OB, 3.5, 6, -20, -16.5, 1.2, 'wood');
+// bathtub (1.7 x 0.75 m, 55 cm tall) along the near wall, soapy inside; a towel hangs over its rim
+{
+  const [ox0, ox1, oz0, oz1] = TUB.outer, [ix0, ix1, iz0, iz1] = TUB.inner, r = TUB.rimY;
+  box(ox0, ix0, oz0, oz1, r, 'porcelain'); hide();
+  box(ix1, ox1, oz0, oz1, r, 'porcelain'); hide();
+  box(ix0, ix1, oz0, iz0, r, 'porcelain'); hide();
+  box(ix0, ix1, iz1, oz1, r, 'porcelain'); hide();
+  box(ix0, ix1, iz0, iz1, TUB.floorY, 'soap');
+  ramp(14, 17, oz1, r, oz1 + 14, 0, 'towel', 1.2);
+}
 
-// shower booth: glass on the two open sides, with a door gap
-zbox(OS, -8.15, -7.85, -26, -18, 7, 'glass', -0.5);
-zbox(OS, -20, -12, -14.15, -13.85, 7, 'glass', -0.5);
+// walk-in shower (1.2 x 1.2 m): glass on the two open sides, with a door gap
+box(-18.15, -17.85, -38, -30, SHOWER.glassH, 'glass', -0.5);
+box(-30, -22, -26.15, -25.85, SHOWER.glassH, 'glass', -0.5);
 
 // clutter
-box(-0.85, 2.15, -23.85, -22.35, 0.45, 'soap', -0.5); // a dropped bar of soap
-box(TP_ROLL.x0, TP_ROLL.x1, TP_ROLL.z - 0.75, TP_ROLL.z + 0.75, TP_ROLL.r * 2, 'solid', -0.5); // toilet roll on its side
+box(0.5, 1.4, -22, -21.4, 0.3, 'soap', -0.5);         // a dropped bar of soap
+box(TP_ROLL.x0, TP_ROLL.x1, TP_ROLL.z - TP_ROLL.r, TP_ROLL.z + TP_ROLL.r, TP_ROLL.r * 2, 'solid', -0.5); // toilet roll on its side
 box(TRASH.x - TRASH.r, TRASH.x + TRASH.r, TRASH.z - TRASH.r, TRASH.z + TRASH.r, TRASH.h, 'solid', -0.5);
-zbox(OR, 15, 19.6, 1.5, 7.5, 3, 'wicker', -0.5); hide();  // laundry basket (model)
-zbox(OR, 16.2, 19.6, -4.9, -3.1, 1.6, 'solid', -0.5); // hair dryer body (drawn in gimmicks.ts)
+box(DRYER.at[0] - 1.3, DRYER.at[0] + 1.3, DRYER.at[1] - 0.5, DRYER.at[1] + 0.5, 0.9, 'solid', -0.5); // hair dryer (drawn in gimmicks.ts)
 
-// furniture and decor (Poly Haven models)
-prop('mirror', 13 + OV[0], 4.2, 25.85 + OV[1], 11, Math.PI);
-prop('shelf', -1.5 + OK[0], 0, 24.6 + OK[1], 5.6, Math.PI);
-zbox(OK, -4.7, 1.7, 23.2, 26, 10.5, 'solid', -0.5);
-prop('sideboard', -18.7 + OL[0], 0, 9 + OL[1], 5, Math.PI / 2);
-zbox(OL, -20, -17.4, 2.9, 15.1, 3.4, 'solid', -0.5);
-prop('brassVase', -18.7 + OL[0], 3.4, 5 + OL[1], 6);
-zbox(OL, -19.4, -18, 4.3, 5.7, 7.4, 'solid', 3);
-prop('ceramicVase', -18.7 + OL[0], 3.4, 12.8 + OL[1], 7);
-zbox(OL, -19.4, -18, 12.1, 13.5, 6.1, 'solid', 3);
-prop('plant1', -17.6 + OT[0], 0, 23.6 + OT[1], 6.5);
-zbox(OT, -19.4, -15.8, 21.8, 25.4, 3, 'solid', -0.5);
-prop('plant2', 17.4 + OR[0], 0, -8.8 + OR[1], 5.5);
-zbox(OR, 15.8, 19, -10.4, -7.2, 2.4, 'solid', -0.5);
-prop('plunger', -17.4 + OT[0], 0, 19.9 + OT[1], 7, 0.4);
-zbox(OT, -18, -16.8, 19.3, 20.5, 1, 'solid', -0.5);
-prop('basket', 17.3 + OR[0], 0, 4.5 + OR[1], 12, Math.PI / 2);
+// furniture and decor (Poly Haven models, at their real size)
+prop('mirror', 16, 9.6, 37.85, 13, Math.PI);
+prop('shelf', -1, 0, 35.5, 10, Math.PI);
+box(-6.7, 4.7, 33.1, ROOM.z, 18.8, 'solid', -0.5);
+prop('sideboard', -27.4, 0, 17.2, 10, Math.PI / 2);
+box(-ROOM.x, -24.8, 5, 29.4, 6.8, 'solid', -0.5);
+prop('brassVase', -27.4, 6.8, 8, 10);
+box(-28.6, -26.2, 6.8, 9.2, 13.7, 'solid', 6);
+prop('ceramicVase', -27.4, 6.8, 26, 10);
+box(-28.4, -26.4, 25, 27, 10.8, 'solid', 6);
+prop('plant1', -26.5, 0, 34.4, 10);
+box(-28.6, -24.4, 32.3, 36.5, 4, 'solid', -0.5);
+prop('plant2', 26.4, 0, -14, 8);
+box(24, 28.8, -16.4, -11.6, 3.4, 'solid', -0.5);
+prop('plunger', -21, 0, 34, 10, 0.4);
+box(-21.9, -20.1, 33.1, 34.9, 1.2, 'solid', -0.5);
+prop('basket', 27.4, 0, 6, 10, Math.PI / 2);
+box(25.8, 29, 4.2, 7.8, 2.2, 'wicker', -0.5); hide();
 
 // walls (the camera-side one is a low skirting so it doesn't hide the floor)
-box(-ROOM.x - 0.6, -ROOM.x, -ROOM.z - 0.6, ROOM.z + 0.6, 12, 'wall');
-box(ROOM.x, ROOM.x + 0.6, -ROOM.z - 0.6, ROOM.z + 0.6, 12, 'wall');
+box(-ROOM.x - 0.6, -ROOM.x, -ROOM.z - 0.6, ROOM.z + 0.6, WALL_H, 'wall');
+box(ROOM.x, ROOM.x + 0.6, -ROOM.z - 0.6, ROOM.z + 0.6, WALL_H, 'wall');
 box(-ROOM.x - 0.6, ROOM.x + 0.6, -ROOM.z - 0.6, -ROOM.z, 1.2, 'wall');
-box(-ROOM.x - 0.6, ROOM.x + 0.6, ROOM.z, ROOM.z + 0.6, 22, 'wall');
+box(-ROOM.x - 0.6, ROOM.x + 0.6, ROOM.z, ROOM.z + 0.6, WALL_H, 'wall');
 
 export const ARENA_BLOCKS: readonly Block[] = blocks;
 export const FALL_Y = -5;
@@ -482,15 +484,27 @@ export function buildArenaMeshes(scene: THREE.Scene): Promise<unknown> {
     scene.add(mesh);
     return mesh;
   };
-  // freestanding-look tub: one moulded shell
-  slab([...rect(OB, 6, 20, -26, -12), 1.8], [TUB.inner[0], TUB.inner[1], TUB.inner[2], TUB.inner[3], 1.5], 0, TUB.rimY, 0.3, porcelain);
-  // floating vanity: marble top with an undermount basin, wooden cabinet below
-  slab([...rect(OV, 6, 20, 18, 26), 0.35], [...rect(OV, 11.2, 14.8, 20.2, 23.8), 1.6], 2.1, 3.4, 0.1, mat('marble'));
-  const cab = new THREE.Mesh(new THREE.BoxGeometry(13.6, 1.55, 7.9), mat('wood'));
-  cab.position.set(13 + OV[0], 1.325, 22.05 + OV[1]); cab.castShadow = cab.receiveShadow = true; scene.add(cab);
+  // tub: one moulded shell with rounded ends
+  slab([...TUB.outer, 3], [...TUB.inner, 2.5], 0, TUB.rimY, 0.35, porcelain);
+  // floating vanity: marble top with an undermount basin, walnut cabinet below, LED strip under it
+  slab([...VANITY, 0.3], [...SINK.basin, 1.7], SINK.topY - 0.6, SINK.topY, 0.1, mat('marble'));
+  // the cabinet stops below the bowl; around the bowl it reaches up to the counter
+  const woodBox = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) => {
+    const c = new THREE.Mesh(new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0), mat('wood'));
+    c.position.set((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2); c.castShadow = c.receiveShadow = true; scene.add(c);
+  };
+  {
+    const [vx0, vx1, vz0, vz1] = VANITY, [sx0, sx1, sz0, sz1] = SINK.basin, top = SINK.topY - 0.6, mid = SINK.floorY - 0.15;
+    woodBox(vx0 + 0.1, vx1 - 0.1, SINK.underY, mid, vz0, vz1);
+    woodBox(vx0 + 0.1, sx0, mid, top, vz0, vz1);
+    woodBox(sx1, vx1 - 0.1, mid, top, vz0, vz1);
+    woodBox(sx0, sx1, mid, top, vz0, sz0);
+    woodBox(sx0, sx1, mid, top, sz1, vz1);
+  }
   const prof = [[1, 0], [0.98, -0.22], [0.9, -0.55], [0.7, -0.84], [0.38, -0.98], [0, -1]].map(([r, y]) => new THREE.Vector2(r, y));
   const basin = new THREE.Mesh(new THREE.LatheGeometry(prof, 48), new THREE.MeshPhysicalMaterial({ color: 0xfbfaf7, roughness: 0.08, clearcoat: 1, side: THREE.DoubleSide }));
-  basin.scale.set(1.85, 3.36 - SINK.floorY, 1.85); basin.position.set(SINK.drain[0], 3.36, SINK.drain[1]); basin.receiveShadow = true; scene.add(basin);
+  basin.scale.set((SINK.basin[1] - SINK.basin[0]) / 2 + 0.05, SINK.topY - 0.04 - SINK.floorY, (SINK.basin[3] - SINK.basin[2]) / 2 + 0.05);
+  basin.position.set(SINK.drain[0], SINK.topY - 0.04, SINK.drain[1]); basin.receiveShadow = true; scene.add(basin);
 
   // ---- contact shadows: soft darkening where things meet the floor and along the wall bases
   const soft = (() => {
@@ -543,7 +557,7 @@ export function buildArenaMeshes(scene: THREE.Scene): Promise<unknown> {
   strip(0.12, ROOM.z * 2, -ROOM.x + 0.06, 0, 0.53);
   strip(0.12, ROOM.z * 2, ROOM.x - 0.06, 0, 0.53);
   strip(ROOM.x * 2, 0.12, 0, ROOM.z - 0.06, 0.53);
-  const under2 = new THREE.Mesh(new THREE.BoxGeometry(13.8, 0.05, 0.05), led); under2.position.set(13 + OV[0], 0.1, 17.95 + OV[1]); scene.add(under2);
+  const under2 = new THREE.Mesh(new THREE.BoxGeometry(VANITY[1] - VANITY[0] - 0.4, 0.05, 0.05), led); under2.position.set((VANITY[0] + VANITY[1]) / 2, SINK.underY - 0.03, VANITY[2] + 0.1); scene.add(under2);
 
   const under = new THREE.Mesh(new THREE.PlaneGeometry(200, 200), new THREE.MeshStandardMaterial({ color: 0x2b2621, roughness: 1 }));
   under.rotation.x = -Math.PI / 2; under.position.y = -0.05;

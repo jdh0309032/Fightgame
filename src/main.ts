@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { buildArenaMeshes, groundBelow, randomGroundPoint, FALL_Y, SPAWNS, ROOM, ZONE } from './arena';
+import { buildArenaMeshes, groundBelow, randomGroundPoint, FALL_Y, SPAWNS, ROOM, TOILET, SINK, TUB, SHOWER } from './arena';
 import { Slime, stepPhysics, tune, N, BASE_MASS, RESPAWN_MASS, MIN_MASS, MAX_MASS } from './xpbd';
 import { SlimeSurface, makeSlimeMaterial } from './metaballSurface';
 import { resolveCombat, resetCombat, type CombatEvent } from './combatRules';
@@ -45,11 +45,10 @@ sun.shadow.normalBias = 0.04;
 sun.shadow.radius = 5;
 scene.add(sun, sun.target);
 {
-  const { toilet: OT, vanity: OV, tub: OB, shower: OS } = ZONE;
-  for (const [x, z] of [[-12 + OT[0], 19 + OT[1]], [13 + OV[0], 21 + OV[1]], [13 + OB[0], -19 + OB[1]], [-14 + OS[0], -20 + OS[1]],
-    [0, 14], [0, -14], [-18, 0], [18, 0]]) {
-    const spot = new THREE.SpotLight(0xffd7a8, 420, 40, 0.7, 0.9, 1.6);
-    spot.position.set(x, 20, z);
+  for (const [x, z] of [[TOILET.center[0], TOILET.center[1] - 3], [SINK.drain[0], SINK.drain[1] - 4], [(TUB.inner[0] + TUB.inner[1]) / 2, -30],
+    [SHOWER.drain[0], SHOWER.drain[1]], [0, 14], [0, -14], [-18, 0], [18, 0]]) {
+    const spot = new THREE.SpotLight(0xffd7a8, 520, 48, 0.7, 0.9, 1.6);
+    spot.position.set(x, 25, z);
     spot.target.position.set(x, 0, z);
     scene.add(spot, spot.target);
   }

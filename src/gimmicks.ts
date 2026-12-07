@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-import { TOILET, SINK, TUB, SHOWER, FLOOR_DRAIN, DRYER, TP_ROLL, TRASH, PUMP, CUP, ROOM, ZONE, groundBelow } from './arena';
+import { TOILET, SINK, VANITY, TUB, SHOWER, FLOOR_DRAIN, DRYER, DOOR, TP_ROLL, TRASH, PUMP, CUP, ROOM, groundBelow } from './arena';
 
-const { toilet: OT, vanity: OV, tub: OB, shower: OS } = ZONE;
+const WATER_SX = 1.25, WATER_SZ = 2.3; // water surface radii in the bowl
 import { loadModel } from './assets';
 import { Slime, N, MIN_MASS } from './xpbd';
 
@@ -51,7 +51,7 @@ export class Gimmicks {
   private rainT = RAIN_OFF;
   rainOn = false;
   private drift = new Map<Slime, [number, number]>();
-  private duck = { x: 13 + OB[0], z: -19 + OB[1], vx: 0.8, vz: 0.5, yaw: 0 };
+  private duck = { x: 16.5, z: -34.2, vx: 0.8, vz: 0.5, yaw: 0 };
   private time = 0;
 
   // visuals
@@ -91,25 +91,26 @@ export class Gimmicks {
     const prof = [[0.62, 0], [0.8, 0.25], [0.93, 0.9], [1, 1.7], [1.0, 1.95], [0.96, 2.05], [0.86, 2.06], [0.62, 1.85], [0.5, 1.2], [0.42, 0.62]]
       .map(([r, y]) => new THREE.Vector2(r, y));
     const shell = new THREE.Mesh(new THREE.LatheGeometry(prof, 48), porcelain);
-    shell.scale.set(3, 1, 4);
+    const [ox0, ox1, oz0, oz1] = TOILET.outer;
+    shell.scale.set((ox1 - ox0) / 2, TOILET.rimY / 2.06, (oz1 - oz0) / 2); // elongated bowl, rim at 40 cm
     bowl.add(shell);
     const seat = new THREE.Mesh(new THREE.TorusGeometry(1, 0.13, 14, 48), new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.25, clearcoat: 0.6 }));
-    seat.rotation.x = Math.PI / 2; seat.scale.set(2.45, 3.3, 1.2); seat.position.y = TOILET.rimY + 0.12;
+    seat.rotation.x = Math.PI / 2; seat.scale.set((ox1 - ox0) / 2 - 0.25, (oz1 - oz0) / 2 - 0.35, 1); seat.position.y = TOILET.rimY + 0.1;
     bowl.add(seat);
-    bowl.position.set(tcx, 0, tcz);
+    bowl.position.set(tcx, 0, (oz0 + oz1) / 2);
     add(bowl);
-    const lid = rbox(5.4, 7.4, 0.35, porcelain, 0.3);
-    lid.position.set(tcx, TOILET.rimY + 3.7, 23.2 + OT[1]); lid.rotation.x = -0.1;
+    const lid = rbox(ox1 - ox0 - 0.3, (oz1 - oz0) * 0.85, 0.3, porcelain, 0.3); // open, leaning on the tank
+    lid.position.set(tcx, TOILET.rimY + (oz1 - oz0) * 0.42, oz1 - 0.35); lid.rotation.x = -0.12;
     add(lid);
-    const tankLid = rbox(6.4, 0.4, 2.8, porcelain, 0.15); tankLid.position.set(tcx, 6.15, 24.75 + OT[1]); add(tankLid);
-    const lever = cyl(0.12, 1.3, chrome); lever.rotation.z = Math.PI / 2; lever.position.set(-9.4 + OT[0], 5.2, 23.4 + OT[1]); add(lever);
+    const tankLid = rbox(5.4, 0.35, ROOM.z - oz1 + 0.2, porcelain, 0.15); tankLid.position.set(tcx, TOILET.tankTop + 0.15, (oz1 + ROOM.z) / 2); add(tankLid);
+    const lever = cyl(0.1, 1, chrome); lever.rotation.z = Math.PI / 2; lever.position.set(tcx + 2.2, TOILET.tankTop - 1, oz1 - 0.1); add(lever);
     // swirling water
     this.waterTex = new THREE.CanvasTexture(swirlCanvas());
     this.waterTex.center.set(0.5, 0.5);
     this.waterTex.colorSpace = THREE.SRGBColorSpace;
     this.water = new THREE.Mesh(new THREE.CircleGeometry(1, 48),
       new THREE.MeshStandardMaterial({ map: this.waterTex, transparent: true, opacity: 0.88, roughness: 0.04, envMapIntensity: 1.5 }));
-    this.water.rotation.x = -Math.PI / 2; this.water.scale.set(1.75, 2.6, 1);
+    this.water.rotation.x = -Math.PI / 2; this.water.scale.set(WATER_SX, WATER_SZ, 1);
     this.water.position.set(tcx, TOILET.waterY + 0.02, tcz);
     scene.add(this.water);
     // flush pedal
@@ -119,38 +120,40 @@ export class Gimmicks {
     this.pedal.position.set((px0 + px1) / 2, 0.16, (pz0 + pz1) / 2);
     add(this.pedal);
     // brush holder
-    const holder = cyl(1, 3.6, porcelain, 28, 0.85); holder.position.set(-17.4 + OT[0], 1.8, 17 + OT[1]); add(holder);
-    const brush = cyl(0.12, 3, new THREE.MeshStandardMaterial({ color: 0x6d7cff })); brush.position.set(-17.2 + OT[0], 4.6, 17.1 + OT[1]); brush.rotation.z = 0.15; add(brush);
+    const holder = cyl(0.7, 3.8, new THREE.MeshStandardMaterial({ color: 0x1d1f22, metalness: 0.6, roughness: 0.35 }), 28, 0.6); holder.position.set(-18.5, 1.9, 36.3); add(holder);
+    const brush = cyl(0.1, 2.4, chrome); brush.position.set(-18.4, 4.8, 36.3); brush.rotation.z = 0.12; add(brush);
 
     // ---------------- vanity, sink, mirror
     const grateMat = new THREE.MeshStandardMaterial({ map: new THREE.CanvasTexture(grateCanvas()), metalness: 0.9, roughness: 0.3 });
     const grate = (x: number, y: number, z: number, r: number) => { const g = cyl(r, 0.04, grateMat, 32); g.position.set(x, y, z); add(g, false); };
     grate(FLOOR_DRAIN[0], 0.03, FLOOR_DRAIN[1], 1.0);
     grate(SINK.drain[0], SINK.floorY + 0.02, SINK.drain[1], 0.5);
-    const tap = cyl(0.22, 1.6, chrome); tap.position.set(SINK.drain[0], 4.2, 25.2 + OV[1]); add(tap);
-    const spout = cyl(0.16, 1.9, chrome); spout.rotation.x = Math.PI / 2; spout.position.set(SINK.drain[0], 4.9, 24.3 + OV[1]); add(spout);
-    for (const dx of [-1.4, 1.4]) { const h = cyl(0.3, 0.35, chrome); h.position.set(SINK.drain[0] + dx, 3.6, 25.3 + OV[1]); add(h); }
+    const tap = cyl(0.17, 2.2, chrome); tap.position.set(SINK.drain[0], SINK.topY + 1.1, 37.4); add(tap);
+    const spout = cyl(0.12, 1.5, chrome); spout.rotation.x = Math.PI / 2; spout.position.set(SINK.drain[0], SINK.topY + 2.1, 36.7); add(spout);
+    for (const dx of [-1.3, 1.3]) { const h = cyl(0.22, 0.5, chrome); h.position.set(SINK.drain[0] + dx, SINK.topY + 0.25, 37.4); add(h); }
     // cabinet doors + the drain pipe poking out under the basin
     const doorMat = new THREE.MeshStandardMaterial({ color: 0x2a1c14, roughness: 0.45 });
-    for (const [x0, x1] of [[6.3 + OV[0], 10.8 + OV[0]], [15.2 + OV[0], 19.7 + OV[0]]]) {
-      const d = new THREE.Mesh(new THREE.BoxGeometry(x1 - x0, 2.6, 0.08), doorMat); d.position.set((x0 + x1) / 2, 1.6, 17.97 + OV[1]); scene.add(d);
-      const k = cyl(0.12, 0.2, chrome); k.rotation.x = Math.PI / 2; k.position.set(x0 < SINK.drain[0] ? x1 - 0.4 : x0 + 0.4, 1.8, 17.85 + OV[1]); scene.add(k);
+    const dh = SINK.topY - 0.7 - SINK.underY - 0.2, dy = (SINK.topY - 0.7 + SINK.underY) / 2;
+    for (const [x0, x1] of [[VANITY[0] + 0.3, SINK.drain[0] - 0.1], [SINK.drain[0] + 0.1, VANITY[1] - 0.3]]) {
+      const d = new THREE.Mesh(new THREE.BoxGeometry(x1 - x0, dh, 0.08), doorMat); d.position.set((x0 + x1) / 2, dy, VANITY[2] - 0.03); scene.add(d);
+      const k = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.12, 0.12), chrome); k.position.set((x0 + x1) / 2, dy + dh / 2 - 0.4, VANITY[2] - 0.12); scene.add(k);
     }
-    const pipe = cyl(0.5, 1.0, chrome); pipe.rotation.x = Math.PI / 2; pipe.position.set(SINK.outlet[0], 0.55, SINK.outlet[1] + 0.4); add(pipe);
+    const pipe = cyl(0.45, 2.4, chrome); pipe.rotation.x = Math.PI / 2; pipe.position.set(SINK.outlet[0], 0.55, SINK.outlet[1] + 1.2); add(pipe);
+    const riser = cyl(0.32, SINK.underY - 0.5, chrome); riser.position.set(SINK.outlet[0], (SINK.underY + 0.5) / 2, SINK.outlet[1] + 2.3); add(riser);
     const pipeRing = new THREE.Mesh(new THREE.TorusGeometry(0.5, 0.08, 8, 24), chrome); pipeRing.position.set(SINK.outlet[0], 0.55, SINK.outlet[1] - 0.1); add(pipeRing);
     // soap pump and toothbrush cup on the counter
     const pump = cyl(PUMP.r, PUMP.h, new THREE.MeshPhysicalMaterial({ color: 0x6b4a2b, roughness: 0.1, transmission: 0.4, thickness: 0.6 }));
-    pump.position.set(PUMP.x, 3.4 + PUMP.h / 2, PUMP.z); add(pump);
-    const pumpTop = cyl(0.18, 0.8, chrome); pumpTop.position.set(PUMP.x, 3.4 + PUMP.h + 0.4, PUMP.z); add(pumpTop);
-    const nozzle = cyl(0.1, 0.7, chrome); nozzle.rotation.x = Math.PI / 2; nozzle.position.set(PUMP.x, 3.4 + PUMP.h + 0.7, PUMP.z - 0.3); add(nozzle);
+    pump.position.set(PUMP.x, SINK.topY + PUMP.h / 2, PUMP.z); add(pump);
+    const pumpTop = cyl(0.12, 0.6, chrome); pumpTop.position.set(PUMP.x, SINK.topY + PUMP.h + 0.3, PUMP.z); add(pumpTop);
+    const nozzle = cyl(0.07, 0.5, chrome); nozzle.rotation.x = Math.PI / 2; nozzle.position.set(PUMP.x, SINK.topY + PUMP.h + 0.55, PUMP.z - 0.25); add(nozzle);
     const cup = cyl(CUP.r, CUP.h, new THREE.MeshPhysicalMaterial({ color: 0x1d1f22, roughness: 0.2, clearcoat: 1 }), 24, CUP.r * 0.85);
-    cup.position.set(CUP.x, 3.4 + CUP.h / 2, CUP.z); add(cup);
+    cup.position.set(CUP.x, SINK.topY + CUP.h / 2, CUP.z); add(cup);
     for (const [c, a] of [[0x3fa9ff, 0.2], [0xff5d8f, -0.25]] as const) {
-      const tb = cyl(0.08, 2.6, new THREE.MeshStandardMaterial({ color: c })); tb.position.set(CUP.x + a, 3.4 + CUP.h + 0.6, CUP.z); tb.rotation.z = a * 0.8; add(tb);
+      const tb = cyl(0.06, 1.9, new THREE.MeshStandardMaterial({ color: c })); tb.position.set(CUP.x + a * 0.6, SINK.topY + CUP.h + 0.4, CUP.z); tb.rotation.z = a * 0.8; add(tb);
     }
 
     // ---------------- tub: faucet, foam, rubber duck
-    const tubTap = cyl(0.25, 2.2, chrome); tubTap.rotation.x = Math.PI / 2; tubTap.position.set((TUB.inner[0] + TUB.inner[1]) / 2, 3.3, -25.4 + OB[1]); add(tubTap);
+    const tubTap = cyl(0.25, 2.2, chrome); tubTap.rotation.x = Math.PI / 2; tubTap.position.set((TUB.inner[0] + TUB.inner[1]) / 2, TUB.rimY + 0.9, TUB.outer[2] + 0.6); add(tubTap);
     const fr = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.25, transparent: true, opacity: 0.85 });
     const nf = 70;
     this.foam = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 12, 8), fr, nf);
@@ -166,16 +169,16 @@ export class Gimmicks {
     const stand = makeDuck();
     this.duckMesh.add(stand);
     add(this.duckMesh);
-    loadModel('duck').then((o) => { o.scale.setScalar(9); this.duckMesh.remove(stand); this.duckMesh.add(o); }).catch(() => {});
+    loadModel('duck').then((o) => { o.scale.setScalar(10); this.duckMesh.remove(stand); this.duckMesh.add(o); }).catch(() => {});
 
     // ---------------- shower booth
     const glass = new THREE.MeshPhysicalMaterial({ color: 0xcfeaf5, roughness: 0.05, transparent: true, opacity: 0.22, metalness: 0, side: THREE.DoubleSide, depthWrite: false });
-    const g1 = new THREE.Mesh(new THREE.PlaneGeometry(8, 7), glass); g1.rotation.y = Math.PI / 2; g1.position.set(-8 + OS[0], 3.5, -22 + OS[1]); scene.add(g1);
-    const g2 = new THREE.Mesh(new THREE.PlaneGeometry(8, 7), glass); g2.position.set(-16 + OS[0], 3.5, -14 + OS[1]); scene.add(g2);
-    for (const [x, z] of [[-8, -18], [-8, -26], [-12, -14], [-20, -14]]) { const post = cyl(0.12, 7, chrome, 10); post.position.set(x + OS[0], 3.5, z + OS[1]); add(post); }
-    const showerPipe = cyl(0.15, 8, chrome); showerPipe.position.set(-ROOM.x + 0.2, 4, SHOWER.head[1]); add(showerPipe);
-    const head = cyl(1.1, 0.25, chrome, 32); head.position.set(SHOWER.head[0] + 1.2, 8, SHOWER.head[1]); head.rotation.z = 0.35; add(head);
-    const arm = cyl(0.12, 1.4, chrome); arm.rotation.z = Math.PI / 2; arm.position.set(-ROOM.x + 0.8, 8.1, SHOWER.head[1]); add(arm);
+    const g1 = new THREE.Mesh(new THREE.PlaneGeometry(8, SHOWER.glassH), glass); g1.rotation.y = Math.PI / 2; g1.position.set(-18, SHOWER.glassH / 2, -34); scene.add(g1);
+    const g2 = new THREE.Mesh(new THREE.PlaneGeometry(8, SHOWER.glassH), glass); g2.position.set(-26, SHOWER.glassH / 2, -26); scene.add(g2);
+    for (const [x, z] of [[-18, -30], [-18, -38], [-22, -26], [-30, -26]]) { const post = cyl(0.1, SHOWER.glassH, chrome, 10); post.position.set(x, SHOWER.glassH / 2, z); add(post); }
+    const showerPipe = cyl(0.12, 21, chrome); showerPipe.position.set(-ROOM.x + 0.2, 10.5, SHOWER.head[1]); add(showerPipe);
+    const head = cyl(1.5, 0.2, chrome, 32); head.position.set(SHOWER.head[0] + 2.4, 21, SHOWER.head[1]); add(head);
+    const arm = cyl(0.1, 2.6, chrome); arm.rotation.z = Math.PI / 2; arm.position.set(-ROOM.x + 1.3, 21.1, SHOWER.head[1]); add(arm);
     const nr = 120;
     this.rain = new THREE.InstancedMesh(new THREE.BoxGeometry(0.04, 0.6, 0.04), new THREE.MeshBasicMaterial({ color: 0xbfe8ff, transparent: true, opacity: 0.6 }), nr);
     this.rain.frustumCulled = false;
@@ -207,7 +210,7 @@ export class Gimmicks {
     const noz = cyl(0.45, 1, shellMat, 24, 0.68); noz.rotation.z = -Math.PI / 2; noz.position.x = -1.6; dryer.add(noz);
     const handle = cyl(0.38, 2, shellMat); handle.position.set(0.4, -0.3, 1); handle.rotation.x = -Math.PI / 2.3; dryer.add(handle);
     this.fanBlades = new THREE.Mesh(new THREE.BoxGeometry(0.05, 1.3, 0.25), dark); this.fanBlades.position.x = 1.22; dryer.add(this.fanBlades);
-    dryer.position.set(DRYER.at[0] - 0.3, 0.8, DRYER.at[1]);
+    dryer.scale.setScalar(0.55); dryer.position.set(DRYER.at[0], 0.45, DRYER.at[1]);
     add(dryer);
     const ns = 34;
     this.streaks = new THREE.InstancedMesh(new THREE.BoxGeometry(1.4, 0.04, 0.04), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.45 }), ns);
@@ -216,12 +219,12 @@ export class Gimmicks {
     scene.add(this.streaks);
 
     // ---------------- room decor: door, towel rack, frosted window
-    const door = new THREE.Mesh(new THREE.PlaneGeometry(7, 7.6), new THREE.MeshStandardMaterial({ color: 0x2a1c14, roughness: 0.45 }));
-    door.rotation.y = Math.PI / 2; door.position.set(-ROOM.x + 0.03, 3.8, -2); scene.add(door);
-    const knob = new THREE.Mesh(new THREE.SphereGeometry(0.3, 16, 12), chrome); knob.position.set(-ROOM.x + 0.2, 3.6, -4.8); scene.add(knob);
-    const rack = cyl(0.12, 7, chrome); rack.rotation.x = Math.PI / 2; rack.position.set(ROOM.x - 0.25, 6.4, 11); scene.add(rack);
-    const towel = new THREE.Mesh(new THREE.PlaneGeometry(5.6, 4), new THREE.MeshStandardMaterial({ color: 0xe9e2d6, roughness: 0.95, side: THREE.DoubleSide }));
-    towel.rotation.y = -Math.PI / 2; towel.position.set(ROOM.x - 0.3, 4.5, 11); scene.add(towel);
+    const door = new THREE.Mesh(new THREE.PlaneGeometry(DOOR.w, DOOR.h), new THREE.MeshStandardMaterial({ color: 0x2a1c14, roughness: 0.45 }));
+    door.rotation.y = Math.PI / 2; door.position.set(-ROOM.x + 0.03, DOOR.h / 2, DOOR.z); scene.add(door);
+    const knob = new THREE.Mesh(new THREE.SphereGeometry(0.3, 16, 12), chrome); knob.position.set(-ROOM.x + 0.2, 10, DOOR.z - DOOR.w / 2 + 0.8); scene.add(knob);
+    const rack = cyl(0.12, 7, chrome); rack.rotation.x = Math.PI / 2; rack.position.set(ROOM.x - 0.25, 13, 11); scene.add(rack);
+    const towel = new THREE.Mesh(new THREE.PlaneGeometry(6.4, 8), new THREE.MeshStandardMaterial({ color: 0xe9e2d6, roughness: 0.95, side: THREE.DoubleSide }));
+    towel.rotation.y = -Math.PI / 2; towel.position.set(ROOM.x - 0.3, 9, 11); scene.add(towel);
 
     // ---------------- splash / bubble particles
     this.splash = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 10, 8),
@@ -236,7 +239,7 @@ export class Gimmicks {
   }
   private newDrop(any = false) {
     const [x0, x1, z0, z1] = SHOWER.area;
-    return { x: x0 + 0.5 + Math.random() * (x1 - x0 - 1), y: any ? Math.random() * 7.5 : 7.8, z: z0 + 0.5 + Math.random() * (z1 - z0 - 1) };
+    return { x: x0 + 0.5 + Math.random() * (x1 - x0 - 1), y: any ? Math.random() * 20 : 20.5, z: z0 + 0.5 + Math.random() * (z1 - z0 - 1) };
   }
 
   private burst(x: number, y: number, z: number, n: number, speed: number, up: number, r = 0.12) {
@@ -444,7 +447,7 @@ export class Gimmicks {
     this.waterTex.rotation += dt * (swirling ? 6 + 6 * (1 - this.flushT / FLUSH_SWIRL) : this.flushState === 'armed' ? 2 : 0.15);
     const dip = swirling ? Math.sin(Math.min(1, 1 - this.flushT / FLUSH_SWIRL) * Math.PI) : 0;
     this.water.position.y = TOILET.waterY + 0.02 - 0.1 * dip;
-    this.water.scale.set(1.75 * (1 - 0.15 * dip), 2.6 * (1 - 0.15 * dip), 1);
+    this.water.scale.set(WATER_SX * (1 - 0.15 * dip), WATER_SZ * (1 - 0.15 * dip), 1);
     this.pedal.position.y = this.flushState === 'idle' ? 0.16 : 0.06;
 
     this.fanBlades.rotation.x += dt * (this.dryerOn ? 40 : 0);
@@ -463,7 +466,7 @@ export class Gimmicks {
     rm.opacity += ((this.rainOn ? 0.6 : 0) - rm.opacity) * Math.min(1, dt * 5);
     for (let i = 0; i < this.rainPos.length; i++) {
       const p = this.rainPos[i];
-      p.y -= 16 * dt;
+      p.y -= 30 * dt;
       if (p.y < 0.1) { if (this.rainOn && Math.random() < 0.15) this.burst(p.x, 0.05, p.z, 1, 0.6, 1.2, 0.05); this.rainPos[i] = this.newDrop(); }
       this.m.makeTranslation(p.x, p.y, p.z);
       this.rain.setMatrixAt(i, this.m);
