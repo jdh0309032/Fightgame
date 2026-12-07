@@ -60,6 +60,12 @@ export class Slime {
 
   alive = true;
   respawnT = 0;
+  id = '';
+  /** Driven by another client's broadcast; we only render it and collide against it. */
+  remote = false;
+  net = new Float32Array(N * 3);
+  netV = [0, 0, 0];
+  netAt = 0;
   hurtT = 0;      // bite immunity
   name: string;
   color: number;
@@ -131,6 +137,31 @@ export class Slime {
     this.com[0] = x / N; this.com[1] = y / N; this.com[2] = z / N;
     this.comV[0] = vx / N; this.comV[1] = vy / N; this.comV[2] = vz / N;
     this.minY = mn - this.nodeR;
+  }
+
+  /** Remote proxy: ease toward the last broadcast shape (lightly extrapolated). */
+  applyRemote(dt: number, now: number) {
+    const k = 1 - Math.exp(-dt * 14);
+    const a = Math.min(Math.max(0, now - this.netAt), 0.2);
+    const [vx, vy, vz] = this.netV;
+    for (let i = 0; i < N; i++) {
+      const o = i * 3;
+      this.x[o] += (this.net[o] + vx * a - this.x[o]) * k;
+      this.x[o + 1] += (this.net[o + 1] + vy * a - this.x[o + 1]) * k;
+      this.x[o + 2] += (this.net[o + 2] + vz * a - this.x[o + 2]) * k;
+      this.p[o] = this.x[o]; this.p[o + 1] = this.x[o + 1]; this.p[o + 2] = this.x[o + 2];
+      this.v[o] = vx; this.v[o + 1] = vy; this.v[o + 2] = vz;
+    }
+    this.mass += (this.targetMass - this.mass) * Math.min(1, dt * 7);
+    this.scale = Math.cbrt(Math.max(this.mass, 0.01) / BASE_MASS);
+    this.computeCOM();
+  }
+
+  snapRemote() {
+    this.x.set(this.net); this.p.set(this.net);
+    this.mass = this.targetMass;
+    this.scale = Math.cbrt(Math.max(this.mass, 0.01) / BASE_MASS);
+    this.computeCOM();
   }
 
   /** Per-frame: heading, edge state, plasticity, mass easing. */
@@ -365,7 +396,9 @@ function solveBetween(a: Slime, b: Slime) {
   // quick reject by centres
   const cd = Math.hypot(a.com[0] - b.com[0], a.com[1] - b.com[1], a.com[2] - b.com[2]);
   if (cd > (a.radius + b.radius) * 2.2) return;
+  // a remote body is moved by its own client; we only push ourselves out of it
   const wa = 1 / a.nodeMass, wb = 1 / b.nodeMass, ws = wa + wb;
+  const ka = a.remote ? 0 : wa, kb = b.remote ? 0 : wb;
   const pa = a.p, pb = b.p;
   for (let i = 0; i < N; i++) {
     const oa = i * 3;
@@ -375,9 +408,11 @@ function solveBetween(a: Slime, b: Slime) {
       const d2 = ex * ex + ey * ey + ez * ez;
       if (d2 >= rr * rr || d2 < 1e-10) continue;
       const d = Math.sqrt(d2);
-      const c = (rr - d) / d * 0.5 / ws;
-      pa[oa] += ex * c * wa; pa[oa + 1] += ey * c * wa; pa[oa + 2] += ez * c * wa;
-      pb[ob] -= ex * c * wb; pb[ob + 1] -= ey * c * wb; pb[ob + 2] -= ez * c * wb;
+      let c = (rr - d) / d * 0.5 / ws;
+      let vy = ey;
+      if (a.remote || b.remote) { c = Math.min(c, 0.02 / d / ws); vy = 0; } // gentle, sideways push from bodies we can't move
+      pa[oa] += ex * c * ka; pa[oa + 1] += vy * c * ka; pa[oa + 2] += ez * c * ka;
+      pb[ob] -= ex * c * kb; pb[ob + 1] -= vy * c * kb; pb[ob + 2] -= ez * c * kb;
     }
   }
 }
@@ -385,14 +420,17 @@ function solveBetween(a: Slime, b: Slime) {
 /** One fixed step (1/60) split into SUBSTEPS. */
 export function stepPhysics(slimes: Slime[], dt: number) {
   const live = slimes.filter((s) => s.alive);
-  for (const s of live) s.preFrame(dt);
+  const own = live.filter((s) => !s.remote);
+  for (const s of own) s.preFrame(dt);
   const h = dt / SUBSTEPS;
   for (let sub = 0; sub < SUBSTEPS; sub++) {
-    for (const s of live) { s.computeCOM(); s.integrate(h); }
-    for (const s of live) s.solveShape();
-    for (let i = 0; i < live.length; i++) for (let j = i + 1; j < live.length; j++) solveBetween(live[i], live[j]);
-    for (const s of live) s.solveTerrain(h);
-    for (const s of live) s.finish(h);
+    for (const s of own) { s.computeCOM(); s.integrate(h); }
+    for (const s of own) s.solveShape();
+    for (let i = 0; i < live.length; i++) for (let j = i + 1; j < live.length; j++) {
+      if (!live[i].remote || !live[j].remote) solveBetween(live[i], live[j]);
+    }
+    for (const s of own) s.solveTerrain(h);
+    for (const s of own) s.finish(h);
   }
-  for (const s of live) s.computeCOM();
+  for (const s of own) s.computeCOM();
 }

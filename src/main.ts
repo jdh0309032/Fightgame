@@ -6,9 +6,9 @@ import { SlimeSurface, makeSlimeMaterial } from './metaballSurface';
 import { resolveCombat, resetCombat, type CombatEvent } from './combatRules';
 import { Bot, type Pellet } from './botAI';
 import { SlimeTrail } from './trail';
-import { flowFromPoint, updateFlows, ballsFor, resetFlows, type Ball } from './absorb';
+import { flowFromPoint, flowFromSlime, updateFlows, ballsFor, resetFlows, type Ball } from './absorb';
+import { Net } from './net';
 
-const ROUND_TIME = 75;
 const RESPAWN_DELAY = 1.8;
 const FIXED_DT = 1 / 60;
 const PELLETS = 30;
@@ -47,38 +47,105 @@ const trail = new SlimeTrail(scene);
 const camera = new THREE.PerspectiveCamera(52, 1, 0.1, 200);
 
 // ---------- actors ----------
+const store = {
+  get(k: string) { try { return localStorage.getItem(k); } catch { return null; } },
+  set(k: string, v: string) { try { localStorage.setItem(k, v); } catch { /* private mode */ } },
+};
+const PLAYER_COLORS = [0x3fd7ff, 0x4dffa6, 0xff8a3d, 0xff6fd8, 0x6f8bff, 0xc8ff4d, 0x3dffe6, 0xffffff];
+const myColor = PLAYER_COLORS[Math.floor(Math.random() * PLAYER_COLORS.length)];
+let myName = (store.get('slime.name') || '슬라임' + Math.floor(10 + Math.random() * 90)).slice(0, 12);
 const roster: { name: string; color: number; persona?: 'biter' | 'pouncer' | 'collector' }[] = [
-  { name: '나', color: 0x3fd7ff },
+  { name: myName, color: myColor },
   { name: '물기', color: 0xff4f64, persona: 'biter' },
   { name: '덮치기', color: 0xb17bff, persona: 'pouncer' },
   { name: '줍기', color: 0xffcf3d, persona: 'collector' },
 ];
 const slimes = roster.map((r, i) => new Slime(r.name, r.color, i === 0));
-const surfaces = roster.map((r) => new SlimeSurface(scene, r.color));
+slimes[0].id = Math.random().toString(36).slice(2, 10);
+slimes.slice(1).forEach((s, i) => { s.id = 'b' + (i + 1); });
+const surfaces = new Map<Slime, SlimeSurface>(roster.map((r, i) => [slimes[i], new SlimeSurface(scene, r.color)]));
 const bots = roster.slice(1).map((r, i) => new Bot(slimes[i + 1], r.persona!));
+const botSlimes = bots.map((b) => b.slime);
 const player = slimes[0];
+let botsLocal = true;
 
 // pellets
 const pelletMat = makeSlimeMaterial(0x9dff7a);
 pelletMat.thickness = 0.3;
 const pelletGeo = new THREE.SphereGeometry(0.22, 18, 12);
-interface PelletObj extends Pellet { mesh: THREE.Mesh; t: number; phase: number }
+interface PelletObj extends Pellet { mesh: THREE.Mesh; t: number; phase: number; gen: number }
 const pellets: PelletObj[] = [];
 for (let i = 0; i < PELLETS; i++) {
   const mesh = new THREE.Mesh(pelletGeo, pelletMat);
   mesh.castShadow = true;
   scene.add(mesh);
-  pellets.push({ x: 0, y: 0, z: 0, alive: false, mesh, t: 0, phase: Math.random() * 6.28 });
+  pellets.push({ x: 0, y: 0, z: 0, alive: false, mesh, t: 0, phase: Math.random() * 6.28, gen: 0 });
 }
+/** Same (index, generation) -> same spot and delay on every client. */
+function rngFor(i: number, gen: number) {
+  let a = (i * 7919 + gen * 104729 + 12345) >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const pelletGens = pellets.map(() => 0);
 function placePellet(p: PelletObj) {
-  const [x, y, z] = randomGroundPoint();
+  const [x, y, z] = randomGroundPoint(rngFor(pellets.indexOf(p), p.gen));
   p.x = x; p.y = y + 0.2; p.z = z; p.alive = true;
   p.mesh.position.set(x, p.y, z);
 }
 
-// ---------- round state ----------
-let timeLeft = ROUND_TIME;
-let over = false;
+function eatPellet(i: number, gen: number) {
+  const p = pellets[i];
+  p.gen = pelletGens[i] = gen;
+  p.alive = false;
+  p.t = 3 + rngFor(i, gen)() * 4;
+}
+
+// ---------- multiplayer ----------
+const net = new Net({
+  locals: () => (botsLocal ? [player, ...botSlimes] : [player]),
+  bots: botSlimes,
+  addProxy(id, name, color) {
+    const s = new Slime(name, color);
+    s.id = id; s.remote = true; s.alive = false;
+    slimes.push(s);
+    surfaces.set(s, new SlimeSurface(scene, color));
+    peak.set(s, 0);
+    return s;
+  },
+  removeProxy(s) {
+    const i = slimes.indexOf(s);
+    if (i >= 0) slimes.splice(i, 1);
+    surfaces.get(s)?.dispose(scene);
+    surfaces.delete(s);
+    peak.delete(s);
+  },
+  setBotsLocal(local) {
+    botsLocal = local;
+    for (const b of botSlimes) {
+      b.remote = !local;
+      if (local) {
+        // take over from the last state the old host sent
+        if (b.alive) b.spawn(b.com[0], groundBelow(b.com[0], b.com[2], b.com[1] + 1), b.com[2], Math.max(b.targetMass, RESPAWN_MASS), b.heading);
+        else b.respawnT = Math.max(b.respawnT, 0.5);
+      }
+    }
+  },
+  onHit(from, to, amount, whole) {
+    if (!to.alive) return;
+    if (from) flowFromSlime(from, to, amount, whole);
+    else to.targetMass += amount;
+  },
+  pelletGens,
+  onPelletGen: eatPellet,
+});
+
+// ---------- state ----------
 let acc = 0;
 const events: CombatEvent[] = [];
 const peak = new Map<Slime, number>(); // best size reached this round
@@ -100,15 +167,14 @@ function spawnSlime(s: Slime, idx: number, mass: number, initial = false) {
   s.respawnT = 0;
 }
 
-function resetRound() {
-  timeLeft = ROUND_TIME; over = false; acc = 0;
+function startGame() {
+  acc = 0;
   resetCombat();
   resetFlows();
   trail.reset();
-  slimes.forEach((s, i) => { spawnSlime(s, [0, 1, 4, 3][i], BASE_MASS, true); peak.set(s, BASE_MASS); });
+  slimes.forEach((s, i) => { spawnSlime(s, [0, 1, 4, 3][i], BASE_MASS, i > 0); peak.set(s, BASE_MASS); });
   pellets.forEach(placePellet);
   camTarget.copy(new THREE.Vector3(player.com[0], player.com[1], player.com[2]));
-  endEl.classList.remove('show');
 }
 
 function knockOut(s: Slime) {
@@ -180,10 +246,15 @@ function updateCamera(dt: number, snap = false) {
 
 // ---------- HUD ----------
 const hudEl = document.getElementById('hud')!;
-const endEl = document.getElementById('end')!;
-const survEl = document.getElementById('survivors')!;
 const rankEl = document.getElementById('rank')!;
-document.getElementById('again')!.addEventListener('click', resetRound);
+const nameEl = document.getElementById('nick') as HTMLInputElement;
+nameEl.value = myName;
+nameEl.addEventListener('change', () => {
+  const v = nameEl.value.trim().slice(0, 12);
+  if (!v) { nameEl.value = myName; return; }
+  myName = player.name = v;
+  store.set('slime.name', v);
+});
 const menuBtn = document.getElementById('menuBtn')!;
 const menuEl = document.getElementById('menu')!;
 menuBtn.addEventListener('click', () => menuEl.classList.toggle('open'));
@@ -194,7 +265,6 @@ for (const key of ['viscosity', 'gather', 'edgeHold'] as const) {
   label.textContent = tune[key].toFixed(2);
   input.addEventListener('input', () => { tune[key] = parseFloat(input.value); label.textContent = tune[key].toFixed(2); });
 }
-window.addEventListener('keydown', (e) => { if (e.key === 'r' || e.key === 'R') resetRound(); });
 
 let hudT = 0;
 function updateHud(dt: number) {
@@ -206,9 +276,24 @@ function updateHud(dt: number) {
   const state = player.alive
     ? `<span class="ok">${myRank}위</span>`
     : `<span class="dead">먹힘 · ${player.respawnT.toFixed(1)}s</span>`;
-  hudEl.innerHTML = `⏱ ${timeLeft.toFixed(1)} · 크기 ${sizeOf(player).toFixed(2)} · ${state}`;
-  rankEl.innerHTML = order.map((s, i) =>
-    `<li class="${s === player ? 'me' : ''}${s.alive ? '' : ' out'}"><b>${i + 1}</b><i style="background:${hex(s.color)}"></i><span>${s.name}</span><em>${sizeOf(s).toFixed(2)}</em></li>`).join('');
+  const who = net.room ? (net.online ? `👥 ${net.others + 1}명` : '연결 중…') : '혼자';
+  hudEl.innerHTML = `크기 ${sizeOf(player).toFixed(2)} · ${state} · <span class="net">${who}</span>`;
+  // names come from other players: text only
+  while (rankEl.children.length < order.length) {
+    const li = document.createElement('li');
+    li.append(document.createElement('b'), document.createElement('i'), document.createElement('span'), document.createElement('em'));
+    rankEl.append(li);
+  }
+  while (rankEl.children.length > order.length) rankEl.lastElementChild!.remove();
+  order.forEach((s, i) => {
+    const li = rankEl.children[i] as HTMLElement;
+    li.className = (s === player ? 'me' : '') + (s.alive ? '' : ' out');
+    const [b, dot, span, em] = Array.from(li.children) as HTMLElement[];
+    b.textContent = String(i + 1);
+    dot.style.background = hex(s.color);
+    span.textContent = s.name;
+    em.textContent = sizeOf(s).toFixed(2);
+  });
 }
 
 const hex = (c: number) => '#' + c.toString(16).padStart(6, '0');
@@ -218,33 +303,27 @@ function ranking(): Slime[] {
   return [...slimes].sort((a, b) => sizeOf(b) - sizeOf(a) || (peak.get(b) ?? 0) - (peak.get(a) ?? 0));
 }
 
-function finishRound() {
-  over = true;
-  const order = ranking();
-  survEl.innerHTML = order.map((s, i) =>
-    `<li style="color:${hex(s.color)}">${i + 1}위 ${s.name} · 크기 ${sizeOf(s).toFixed(2)} <small>(최고 ${(peak.get(s) ?? 0).toFixed(2)})</small></li>`).join('');
-  const r = order.indexOf(player) + 1;
-  endEl.querySelector('h2')!.textContent = r === 1 ? '1위! 제일 큰 슬라임' : `${r}위`;
-  endEl.classList.add('show');
-  player.inS = 0; drag = null; stickEl.style.display = 'none';
-}
-
 // ---------- simulation ----------
 function fixedStep(dt: number) {
   readInput();
-  for (const b of bots) b.update(dt, slimes, pellets);
-  if (over) { player.inS = 0; for (const s of slimes) s.inS = 0; }
+  if (botsLocal) for (const b of bots) b.update(dt, slimes, pellets);
+  net.tick(dt);
+  const now = performance.now() / 1000;
+  for (const s of slimes) if (s.remote && s.alive) s.applyRemote(dt, now);
 
   stepPhysics(slimes, dt);
 
-  if (!over) {
-    events.length = 0;
-    resolveCombat(slimes, dt, events);
-    for (const ev of events) if (ev.killed) knockOut(ev.loser);
+  events.length = 0;
+  resolveCombat(slimes, dt, events);
+  for (const ev of events) {
+    if (ev.loser.remote || ev.amount <= 0) continue;
+    if (ev.killed) knockOut(ev.loser);
+    if (ev.winner.remote) net.sendHit(ev.loser, ev.winner, ev.amount, ev.killed);
   }
 
   for (let i = 0; i < slimes.length; i++) {
     const s = slimes[i];
+    if (s.remote) { if (s.alive) peak.set(s, Math.max(peak.get(s) ?? 0, s.targetMass)); continue; }
     if (s.alive) {
       peak.set(s, Math.max(peak.get(s) ?? 0, s.targetMass));
       if (s.com[1] < FALL_Y || s.mass < MIN_MASS * 0.999) knockOut(s);
@@ -257,12 +336,12 @@ function fixedStep(dt: number) {
           for (let n = 0; n < N; n++) {
             const o = n * 3;
             if ((s.x[o] - p.x) ** 2 + (s.x[o + 1] - p.y) ** 2 + (s.x[o + 2] - p.z) ** 2 < r * r) {
-              p.alive = false; p.t = 3 + Math.random() * 4; flowFromPoint(p.x, p.y, p.z, 0.24, s, PELLET_MASS); break;
+              eatPellet(pellets.indexOf(p), p.gen + 1); flowFromPoint(p.x, p.y, p.z, 0.24, s, PELLET_MASS); break;
             }
           }
         }
       }
-    } else if (!over && s.respawnT > 0) {
+    } else if (s.respawnT > 0) {
       s.respawnT -= dt;
       if (s.respawnT <= 0) {
         spawnSlime(s, i, RESPAWN_MASS);
@@ -271,11 +350,6 @@ function fixedStep(dt: number) {
   }
   updateFlows(dt);
   for (const p of pellets) if (!p.alive) { p.t -= dt; if (p.t <= 0) placePellet(p); }
-
-  if (!over) {
-    timeLeft = Math.max(0, timeLeft - dt);
-    if (timeLeft <= 0) finishRound();
-  }
 }
 
 const extraBalls: Ball[] = [];
@@ -290,7 +364,7 @@ function frame(now: number) {
   while (acc >= FIXED_DT && steps < 3) { fixedStep(FIXED_DT); acc -= FIXED_DT; steps++; }
   if (steps === 3) acc = 0;
 
-  for (let i = 0; i < slimes.length; i++) surfaces[i].update(slimes[i], dt, ballsFor(slimes[i], extraBalls));
+  for (const s of slimes) surfaces.get(s)!.update(s, dt, ballsFor(s, extraBalls));
   for (const p of pellets) {
     p.mesh.visible = p.alive;
     if (p.alive) {
@@ -312,8 +386,9 @@ function onResize() {
 }
 window.addEventListener('resize', onResize);
 
-resetRound();
+startGame();
 updateCamera(0, true);
+net.start();
 requestAnimationFrame(frame);
 
-if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__slime = { slimes, surfaces, camera, scene };
+if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__slime = { slimes, surfaces, camera, scene, net, player, pellets };

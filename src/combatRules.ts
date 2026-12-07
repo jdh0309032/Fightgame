@@ -66,6 +66,7 @@ function shove(a: Slime, b: Slime, strength: number) {
 }
 
 function take(winner: Slime, loser: Slime, amount: number, kind: CombatKind, out: CombatEvent[]) {
+  if (loser.remote) return; // the victim's own client judges its losses
   const have = Math.min(loser.mass, loser.targetMass);
   const whole = amount >= have - 1e-6 || have - amount < MIN_MASS;
   const got = whole ? have : amount;
@@ -87,11 +88,11 @@ export function resolveCombat(slimes: Slime[], dt: number, out: CombatEvent[]) {
   for (let i = 0; i < slimes.length; i++) {
     for (let j = i + 1; j < slimes.length; j++) {
       const a = slimes[i], b = slimes[j];
-      if (!a.alive || !b.alive) continue;
+      if (!a.alive || !b.alive || (a.remote && b.remote)) continue;
       const cd = Math.hypot(a.com[0] - b.com[0], a.com[1] - b.com[1], a.com[2] - b.com[2]);
       if (cd > (a.radius + b.radius) * 2) continue;
       if (contacts(a, b) === 0) continue;
-      const key = i + ':' + j;
+      const key = a.id + ':' + b.id;
       if (pairCooldown.has(key)) continue;
 
       // 1) pounce from above

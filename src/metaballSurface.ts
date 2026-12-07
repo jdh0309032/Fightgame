@@ -186,6 +186,7 @@ export class SlimeSurface {
 
   dispose(scene: THREE.Scene) {
     scene.remove(this.mc, this.eyes);
+    for (const b of this.bubbles) scene.remove(b.mesh);
     this.mc.geometry.dispose();
     this.material.dispose();
   }
