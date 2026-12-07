@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+<meta name="theme-color" content="#0d1016" />
+<title>Slime Survival</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0d1016; color: #eef2f7;
+    font-family: system-ui, -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
+    touch-action: none; -webkit-user-select: none; user-select: none; overscroll-behavior: none; }
+  canvas { display: block; width: 100vw; height: 100vh; touch-action: none; }
+  #hud { position: fixed; top: calc(env(safe-area-inset-top) + 10px); left: 50%; transform: translateX(-50%);
+    padding: 6px 14px; border-radius: 999px; background: rgba(10,14,20,.55); backdrop-filter: blur(6px);
+    font-size: 15px; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; pointer-events: none; }
+  #hud .dead { color: #ff7a7a; } #hud .ok { color: #8dffb0; }
+  #menuBtn { position: fixed; top: calc(env(safe-area-inset-top) + 8px); left: 10px; width: 38px; height: 38px;
+    border-radius: 10px; border: 0; background: rgba(10,14,20,.55); color: #fff; font-size: 20px; }
+  #menu { position: fixed; top: calc(env(safe-area-inset-top) + 52px); left: 10px; width: 210px; padding: 10px 12px;
+    border-radius: 12px; background: rgba(10,14,20,.8); display: none; font-size: 13px; }
+  #menu.open { display: block; }
+  #menu label { display: block; margin: 6px 0 10px; }
+  #menu input { width: 100%; }
+  #end { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; background: rgba(5,8,12,.55); }
+  #end.show { display: flex; }
+  #end .card { min-width: 240px; padding: 20px 22px; border-radius: 16px; background: rgba(18,24,32,.92); text-align: center; }
+  #end h2 { margin: 0 0 10px; font-size: 20px; }
+  #end ul { list-style: none; padding: 0; margin: 0 0 16px; line-height: 1.7; }
+  #end button { font-size: 17px; font-weight: 700; padding: 10px 28px; border: 0; border-radius: 12px; background: #7cf0a3; color: #062012; }
+  #stick { position: fixed; width: 0; height: 0; pointer-events: none; display: none; }
+  #stick .ring { position: absolute; width: 90px; height: 90px; left: -45px; top: -45px; border-radius: 50%; border: 2px solid rgba(255,255,255,.35); }
+  #stick .dot { position: absolute; width: 26px; height: 26px; left: -13px; top: -13px; border-radius: 50%; background: rgba(255,255,255,.6); }
+</style>
+</head>
+<body>
+<div id="hud"></div>
+<button id="menuBtn" aria-label="튜닝">☰</button>
+<div id="menu">
+  <label>점성 <span id="vViscosity"></span><input id="viscosity" type="range" min="0" max="1" step="0.01" /></label>
+  <label>모이는 힘 <span id="vGather"></span><input id="gather" type="range" min="0" max="1" step="0.01" /></label>
+  <label>모서리 버팀 <span id="vEdgeHold"></span><input id="edgeHold" type="range" min="0" max="1" step="0.01" /></label>
+</div>
+<div id="stick"><div class="ring"></div><div class="dot"></div></div>
+<div id="end"><div class="card"><h2>라운드 종료</h2><ul id="survivors"></ul><button id="again">다시하기</button></div></div>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>

@@ -1,0 +1,343 @@
+import { collideSphere, groundBelow, type Contact } from './arena';
+
+/** Player-tweakable feel (0..1). */
+export const tune = { viscosity: 0.55, gather: 0.5, edgeHold: 0.5 };
+
+export const N = 16;
+export const BASE_MASS = 1;
+export const MIN_MASS = 0.32;
+export const RESPAWN_MASS = 0.5;
+export const SUBSTEPS = 4;
+const GRAVITY = -16;
+const TURN_RATE = 2.4;          // rad/s, max heading change
+const OVERHANG_CUTOFF = 0.45;
+const YIELD = 0.1;              // strain before rest length starts to creep
+
+const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+const smooth = (e0: number, e1: number, x: number) => {
+  const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));
+  return t * t * (3 - 2 * t);
+};
+
+// all-pairs cluster topology (shared by every slime)
+const PI: number[] = [], PJ: number[] = [];
+for (let i = 0; i < N; i++) for (let j = i + 1; j < N; j++) { PI.push(i); PJ.push(j); }
+export const NPAIRS = PI.length;
+
+const contact: Contact = { nx: 0, ny: 0, nz: 0, depth: 0, hit: false };
+
+export class Slime {
+  x = new Float32Array(N * 3);
+  p = new Float32Array(N * 3);
+  v = new Float32Array(N * 3);
+  grounded = new Uint8Array(N);
+  wall = new Uint8Array(N);
+  rest = new Float32Array(NPAIRS);
+  orig = new Float32Array(NPAIRS);
+
+  mass = BASE_MASS;
+  targetMass = BASE_MASS;
+  scale = 1;
+  heading = 0;           // radians, 0 = +z
+  inX = 0; inZ = 0; inS = 0; // desired direction + strength 0..1
+
+  com = [0, 0, 0];
+  comV = [0, 0, 0];
+  groundedRatio = 0;
+  groundedCount = 0;
+  overhang = false;
+  unsupported = false;
+  released = false;
+  descendT = 0;
+  minY = 0;
+
+  alive = true;
+  respawnT = 0;
+  hurtT = 0;      // bite immunity
+  name: string;
+  color: number;
+  isPlayer: boolean;
+
+  constructor(name: string, color: number, isPlayer = false) {
+    this.name = name; this.color = color; this.isPlayer = isPlayer;
+  }
+
+  get nodeR() { return 0.4 * this.scale; }
+  get nodeMass() { return this.mass / N; }
+  get radius() { return 0.95 * this.scale; }
+  get dirX() { return Math.sin(this.heading); }
+  get dirZ() { return Math.cos(this.heading); }
+
+  spawn(x: number, y: number, z: number, mass: number, heading = 0) {
+    this.mass = this.targetMass = mass;
+    this.scale = Math.cbrt(mass / BASE_MASS);
+    this.heading = heading;
+    const R = 0.55 * this.scale;
+    const ga = Math.PI * (3 - Math.sqrt(5));
+    for (let i = 0; i < N; i++) {
+      const yy = 1 - (i / (N - 1)) * 2, rr = Math.sqrt(1 - yy * yy), th = ga * i;
+      const o = i * 3;
+      this.x[o] = x + Math.cos(th) * rr * R;
+      this.x[o + 1] = y + R + 0.45 + yy * R;
+      this.x[o + 2] = z + Math.sin(th) * rr * R;
+      this.v[o] = this.v[o + 1] = this.v[o + 2] = 0;
+    }
+    for (let k = 0; k < NPAIRS; k++) {
+      const a = PI[k] * 3, b = PJ[k] * 3;
+      const d = Math.hypot(this.x[a] - this.x[b], this.x[a + 1] - this.x[b + 1], this.x[a + 2] - this.x[b + 2]);
+      this.rest[k] = this.orig[k] = d;
+    }
+    this.alive = true; this.released = false; this.overhang = false; this.descendT = 0; this.hurtT = 0.8;
+    this.computeCOM();
+  }
+
+  /** Rescale the whole cluster about its centre so constraints don't explode on mass change. */
+  setMass(m: number) {
+    const s = Math.cbrt(Math.max(m, 0.01) / BASE_MASS);
+    const k = s / this.scale;
+    this.mass = m; this.scale = s;
+    if (Math.abs(k - 1) < 1e-6) return;
+    this.computeCOM();
+    const [cx, cy, cz] = this.com;
+    let lowest = Infinity;
+    for (let i = 0; i < N; i++) lowest = Math.min(lowest, this.x[i * 3 + 1]);
+    for (let i = 0; i < N; i++) {
+      const o = i * 3;
+      this.x[o] = cx + (this.x[o] - cx) * k;
+      this.x[o + 1] = cy + (this.x[o + 1] - cy) * k + (k > 1 ? (cy - lowest) * (k - 1) : 0); // grow upward, not into floor
+      this.x[o + 2] = cz + (this.x[o + 2] - cz) * k;
+    }
+    for (let q = 0; q < NPAIRS; q++) { this.rest[q] *= k; this.orig[q] *= k; }
+  }
+
+  computeCOM() {
+    let x = 0, y = 0, z = 0, vx = 0, vy = 0, vz = 0, mn = Infinity;
+    for (let i = 0; i < N; i++) {
+      const o = i * 3;
+      x += this.x[o]; y += this.x[o + 1]; z += this.x[o + 2];
+      vx += this.v[o]; vy += this.v[o + 1]; vz += this.v[o + 2];
+      mn = Math.min(mn, this.x[o + 1]);
+    }
+    this.com[0] = x / N; this.com[1] = y / N; this.com[2] = z / N;
+    this.comV[0] = vx / N; this.comV[1] = vy / N; this.comV[2] = vz / N;
+    this.minY = mn - this.nodeR;
+  }
+
+  /** Per-frame: heading, edge state, plasticity, mass easing. */
+  preFrame(dt: number) {
+    if (Math.abs(this.targetMass - this.mass) > 1e-4) {
+      this.setMass(this.mass + (this.targetMass - this.mass) * Math.min(1, dt * 7));
+    }
+    this.hurtT = Math.max(0, this.hurtT - dt);
+    this.computeCOM();
+
+    // heading turns toward input, rate limited (front leads, body follows through constraints)
+    if (this.inS > 0.05) {
+      const want = Math.atan2(this.inX, this.inZ);
+      let d = want - this.heading;
+      d = Math.atan2(Math.sin(d), Math.cos(d));
+      const maxT = TURN_RATE * dt * (0.4 + 0.6 * this.inS);
+      this.heading += Math.max(-maxT, Math.min(maxT, d));
+    }
+
+    // overhang: few nodes on ground and centre of mass has nothing under it
+    const [cx, cy, cz] = this.com;
+    const g = groundBelow(cx, cz, cy + 0.2);
+    const unsupported = cy - g > 0.62 * this.scale + 0.2;
+    this.unsupported = unsupported;
+    this.overhang = this.groundedRatio < OVERHANG_CUTOFF && unsupported;
+    if (this.groundedCount <= 2 && this.comV[1] < -0.15 && unsupported) this.descendT += dt;
+    else this.descendT = Math.max(0, this.descendT - dt * 2);
+    const holdTime = lerp(0.08, 0.8, tune.edgeHold);
+    if (this.descendT > holdTime) this.released = true;
+    if (this.groundedRatio > 0.55 && !unsupported) this.released = false;
+
+    // plastic creep + slow recovery toward the round shape
+    const plastic = lerp(5, 1.4, tune.viscosity);
+    const recover = lerp(0.05, 0.7, tune.gather) * (this.inS > 0.1 ? 0.4 : 1);
+    for (let k = 0; k < NPAIRS; k++) {
+      const a = PI[k] * 3, b = PJ[k] * 3;
+      const d = Math.hypot(this.x[a] - this.x[b], this.x[a + 1] - this.x[b + 1], this.x[a + 2] - this.x[b + 2]);
+      let r = this.rest[k];
+      const strain = (d - r) / r;
+      if (Math.abs(strain) > YIELD) r += (d - r) * (1 - YIELD / Math.abs(strain)) * Math.min(1, plastic * dt);
+      const o = this.orig[k];
+      r += (o - r) * Math.min(1, recover * dt);
+      this.rest[k] = Math.max(0.55 * o, Math.min(1.85 * o, r));
+    }
+  }
+
+  /** Forces + prediction. */
+  integrate(h: number) {
+    const [cx, cy, cz] = this.com;
+    const dx = this.dirX, dz = this.dirZ;
+    const R = 0.55 * this.scale;
+    const steer = this.overhang ? 0 : this.inS;
+    const traction = 120 * steer / Math.pow(this.scale, 0.35);
+    const tension = this.overhang ? 0 : lerp(1, 10, tune.gather);
+    const airCtl = this.groundedCount === 0 ? 0.12 : 1;
+    // traction fades out as forward speed approaches the cap (no runaway rolling)
+    const vAlong = this.comV[0] * dx + this.comV[2] * dz;
+    const vMax = 1.2 + 4.4 * steer;
+    const capF = Math.max(0, 1 - vAlong / vMax);
+    // viscous floor drag on the whole body, proportional to how much of it is on the floor
+    const drag = 1 - Math.exp(-(this.released ? 0 : 3.2 * Math.min(1, this.groundedRatio * 2.2)) * h);
+    const cvx = this.comV[0], cvz = this.comV[2];
+    // hydrostatic spreading: the taller the pile, the harder floor nodes are squeezed outward
+    let ytop = -Infinity;
+    for (let i = 0; i < N; i++) ytop = Math.max(ytop, this.x[i * 3 + 1]);
+    const pile = Math.max(0, ytop - (this.minY + this.nodeR));
+    const spread = 34 * pile / this.scale;
+    // hanging load: nodes off the lip drag the grounded part outward through the body
+    let hx = 0, hz = 0, gxs = 0, gzs = 0, hang = 0;
+    if (this.unsupported && this.groundedCount > 0) {
+      for (let i = 0; i < N; i++) {
+        const o = i * 3;
+        if (this.grounded[i]) { gxs += this.x[o]; gzs += this.x[o + 2]; }
+      }
+      gxs /= this.groundedCount; gzs /= this.groundedCount;
+      hx = cx - gxs; hz = cz - gzs;
+      const hl = Math.hypot(hx, hz);
+      if (hl > 1e-3) { hx /= hl; hz /= hl; }
+      hang = (1 - this.groundedRatio) * lerp(26, 6, tune.edgeHold);
+    }
+    for (let i = 0; i < N; i++) {
+      const o = i * 3;
+      const rx = this.x[o] - cx, ry = this.x[o + 1] - cy, rz = this.x[o + 2] - cz;
+      let ax = 0, ay = GRAVITY, az = 0;
+      if (steer > 0) {
+        const front = smooth(-0.25 * R, 0.7 * R, rx * dx + rz * dz);
+        const low = 0.35 + 0.65 * smooth(0.35 * R, -0.45 * R, ry); // pushes like a foot, not a wheel
+        const w = (0.12 + 0.88 * front) * low * traction * airCtl * capF;
+        ax += dx * w; az += dz * w;
+        if (this.wall[i] && front > 0.3) ay += 30 * steer; // creep up walls/steps
+      }
+      if (this.grounded[i] && hang > 0) { ax += hx * hang; az += hz * hang; ay -= hang * 0.3; }
+      if (this.grounded[i] && !this.overhang) {
+        const hd = Math.hypot(rx, rz);
+        if (hd > 1e-4) { ax += rx / hd * spread; az += rz / hd * spread; }
+      }
+      // surface tension: only pulls in nodes that strayed beyond the round radius
+      const dist = Math.hypot(rx, ry, rz);
+      const over = dist - R * 1.05;
+      if (over > 0 && dist > 1e-5) {
+        const f = tension * over / dist;
+        ax -= rx * f; ay -= ry * f; az -= rz * f;
+      }
+      this.v[o] += ax * h - cvx * drag; this.v[o + 1] += ay * h; this.v[o + 2] += az * h - cvz * drag;
+      this.p[o] = this.x[o] + this.v[o] * h;
+      this.p[o + 1] = this.x[o + 1] + this.v[o + 1] * h;
+      this.p[o + 2] = this.x[o + 2] + this.v[o + 2] * h;
+    }
+  }
+
+  /** Viscoelastic distance constraints with shear thinning. */
+  solveShape() {
+    const base = lerp(0.0003, 0.0025, tune.viscosity);
+    const minD = this.nodeR * 1.0;
+    const thin = 0.45;
+    const p = this.p, v = this.v;
+    for (let k = 0; k < NPAIRS; k++) {
+      const a = PI[k] * 3, b = PJ[k] * 3;
+      const ex = p[a] - p[b], ey = p[a + 1] - p[b + 1], ez = p[a + 2] - p[b + 2];
+      const d = Math.sqrt(ex * ex + ey * ey + ez * ez);
+      if (d < 1e-6) continue;
+      let c: number;
+      if (d < minD) {
+        c = (d - minD) / d * 0.25; // incompressible core: nodes never pass through each other
+      } else {
+        const rv = Math.hypot(v[a] - v[b], v[a + 1] - v[b + 1], v[a + 2] - v[b + 2]);
+        const beta = base / (1 + thin * rv * rv);
+        c = (d - this.rest[k]) / d * 0.5 * beta;
+      }
+      p[a] -= ex * c; p[a + 1] -= ey * c; p[a + 2] -= ez * c;
+      p[b] += ex * c; p[b + 1] += ey * c; p[b + 2] += ez * c;
+    }
+  }
+
+  /** Terrain contacts + load- and coverage-scaled wet friction. */
+  solveTerrain(h: number) {
+    const r = this.nodeR;
+    // centre of mass past the lip: the wet grip weakens (hanging weight wins after a short struggle)
+    const fricBase = this.released ? 0 : 22 * (this.overhang ? lerp(0.08, 0.7, tune.edgeHold) : this.unsupported ? lerp(0.2, 0.9, tune.edgeHold) : 1);
+    const cover = 0.35 + 0.65 * this.groundedRatio;
+    let gc = 0;
+    for (let i = 0; i < N; i++) {
+      const o = i * 3;
+      collideSphere(this.p, o, r, contact);
+      this.grounded[i] = 0; this.wall[i] = 0;
+      if (!contact.hit) continue;
+      if (contact.ny > 0.55) { this.grounded[i] = 1; gc++; } else if (contact.ny > -0.3) this.wall[i] = 1;
+      if (fricBase <= 0) continue;
+      const load = 0.6 + Math.min(1.4, (contact.depth / r) * 6);
+      const k = 1 - Math.exp(-fricBase * cover * load * h);
+      const mx = this.p[o] - this.x[o], my = this.p[o + 1] - this.x[o + 1], mz = this.p[o + 2] - this.x[o + 2];
+      const dn = mx * contact.nx + my * contact.ny + mz * contact.nz;
+      const tx = mx - contact.nx * dn, ty = my - contact.ny * dn, tz = mz - contact.nz * dn;
+      this.p[o] -= tx * k; this.p[o + 1] -= ty * k; this.p[o + 2] -= tz * k;
+    }
+    this.groundedCount = gc;
+    this.groundedRatio = gc / N;
+  }
+
+  /** Velocity update with overdamping of internal (relative) motion only, so falls aren't slowed. */
+  finish(h: number) {
+    const inv = 1 / h;
+    let mx = 0, my = 0, mz = 0;
+    for (let i = 0; i < N; i++) {
+      const o = i * 3;
+      this.v[o] = (this.p[o] - this.x[o]) * inv;
+      this.v[o + 1] = (this.p[o + 1] - this.x[o + 1]) * inv;
+      this.v[o + 2] = (this.p[o + 2] - this.x[o + 2]) * inv;
+      mx += this.v[o]; my += this.v[o + 1]; mz += this.v[o + 2];
+      this.x[o] = this.p[o]; this.x[o + 1] = this.p[o + 1]; this.x[o + 2] = this.p[o + 2];
+    }
+    mx /= N; my /= N; mz /= N;
+    const keep = Math.exp(-lerp(3, 9, tune.viscosity) * h);
+    const air = Math.exp(-0.15 * h);
+    for (let i = 0; i < N; i++) {
+      const o = i * 3;
+      this.v[o] = (mx + (this.v[o] - mx) * keep) * air;
+      this.v[o + 1] = (my + (this.v[o + 1] - my) * keep) * air;
+      this.v[o + 2] = (mz + (this.v[o + 2] - mz) * keep) * air;
+    }
+  }
+}
+
+/** Soft node-node pushing between different slimes (heavier nodes win). */
+function solveBetween(a: Slime, b: Slime) {
+  const ra = a.nodeR * 0.9, rb = b.nodeR * 0.9, rr = ra + rb;
+  // quick reject by centres
+  const cd = Math.hypot(a.com[0] - b.com[0], a.com[1] - b.com[1], a.com[2] - b.com[2]);
+  if (cd > (a.radius + b.radius) * 2.2) return;
+  const wa = 1 / a.nodeMass, wb = 1 / b.nodeMass, ws = wa + wb;
+  const pa = a.p, pb = b.p;
+  for (let i = 0; i < N; i++) {
+    const oa = i * 3;
+    for (let j = 0; j < N; j++) {
+      const ob = j * 3;
+      const ex = pa[oa] - pb[ob], ey = pa[oa + 1] - pb[ob + 1], ez = pa[oa + 2] - pb[ob + 2];
+      const d2 = ex * ex + ey * ey + ez * ez;
+      if (d2 >= rr * rr || d2 < 1e-10) continue;
+      const d = Math.sqrt(d2);
+      const c = (rr - d) / d * 0.5 / ws;
+      pa[oa] += ex * c * wa; pa[oa + 1] += ey * c * wa; pa[oa + 2] += ez * c * wa;
+      pb[ob] -= ex * c * wb; pb[ob + 1] -= ey * c * wb; pb[ob + 2] -= ez * c * wb;
+    }
+  }
+}
+
+/** One fixed step (1/60) split into SUBSTEPS. */
+export function stepPhysics(slimes: Slime[], dt: number) {
+  const live = slimes.filter((s) => s.alive);
+  for (const s of live) s.preFrame(dt);
+  const h = dt / SUBSTEPS;
+  for (let sub = 0; sub < SUBSTEPS; sub++) {
+    for (const s of live) { s.computeCOM(); s.integrate(h); }
+    for (const s of live) s.solveShape();
+    for (let i = 0; i < live.length; i++) for (let j = i + 1; j < live.length; j++) solveBetween(live[i], live[j]);
+    for (const s of live) s.solveTerrain(h);
+    for (const s of live) s.finish(h);
+  }
+  for (const s of live) s.computeCOM();
+}
