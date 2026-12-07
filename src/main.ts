@@ -5,6 +5,7 @@ import { Slime, stepPhysics, tune, N, BASE_MASS, RESPAWN_MASS, MIN_MASS } from '
 import { SlimeSurface, makeSlimeMaterial } from './metaballSurface';
 import { resolveCombat, resetCombat, type CombatEvent } from './combatRules';
 import { Bot, type Pellet } from './botAI';
+import { SlimeTrail } from './trail';
 import { flowFromPoint, updateFlows, ballsFor, resetFlows, type Ball } from './absorb';
 
 const ROUND_TIME = 75;
@@ -25,8 +26,8 @@ renderer.shadowMap.type = THREE.PCFShadowMap;
 document.body.prepend(renderer.domElement);
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x0d1016);
-scene.fog = new THREE.Fog(0x0d1016, 45, 90);
+scene.background = new THREE.Color(0x141a24);
+scene.fog = new THREE.Fog(0x141a24, 38, 85);
 const pmrem = new THREE.PMREMGenerator(renderer);
 scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
 scene.environmentIntensity = 0.7;
@@ -42,6 +43,7 @@ sun.shadow.bias = -0.0005;
 scene.add(sun, sun.target);
 
 buildArenaMeshes(scene);
+const trail = new SlimeTrail(scene);
 
 const camera = new THREE.PerspectiveCamera(52, 1, 0.1, 200);
 
@@ -92,6 +94,7 @@ function resetRound() {
   timeLeft = ROUND_TIME; over = false; acc = 0;
   resetCombat();
   resetFlows();
+  trail.reset();
   slimes.forEach((s, i) => spawnSlime(s, i, BASE_MASS));
   pellets.forEach(placePellet);
   camTarget.copy(new THREE.Vector3(player.com[0], player.com[1], player.com[2]));
@@ -277,6 +280,7 @@ function frame(now: number) {
       p.mesh.position.y = p.y - 0.03 * (s - 1) * 8;
     }
   }
+  trail.update(slimes, dt);
   updateCamera(dt);
   updateHud(dt);
   renderer.render(scene, camera);

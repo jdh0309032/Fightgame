@@ -12,6 +12,8 @@ const GRAVITY = -16;
 const TURN_RATE = 2.4;          // rad/s, max heading change
 const OVERHANG_CUTOFF = 0.45;
 const YIELD = 0.1;              // strain before rest length starts to creep
+// rest shape is a low, wide goo dome, not a droplet
+const SHAPE_W = 0.82, SHAPE_H = 0.28;
 
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 const smooth = (e0: number, e1: number, x: number) => {
@@ -24,7 +26,7 @@ const PI: number[] = [], PJ: number[] = [];
 for (let i = 0; i < N; i++) for (let j = i + 1; j < N; j++) { PI.push(i); PJ.push(j); }
 export const NPAIRS = PI.length;
 
-const contact: Contact = { nx: 0, ny: 0, nz: 0, depth: 0, hit: false };
+const contact: Contact = { nx: 0, ny: 0, nz: 0, depth: 0, hit: false, fric: 1 };
 
 export class Slime {
   x = new Float32Array(N * 3);
@@ -47,6 +49,7 @@ export class Slime {
   groundedCount = 0;
   overhang = false;
   unsupported = false;
+  floorFric = 1;       // average grip of what we're standing on (ice ≪ mud)
   released = false;
   descendT = 0;
   minY = 0;
@@ -62,7 +65,7 @@ export class Slime {
     this.name = name; this.color = color; this.isPlayer = isPlayer;
   }
 
-  get nodeR() { return 0.4 * this.scale; }
+  get nodeR() { return 0.34 * this.scale; }
   get nodeMass() { return this.mass / N; }
   get radius() { return 0.95 * this.scale; }
   get dirX() { return Math.sin(this.heading); }
@@ -72,14 +75,15 @@ export class Slime {
     this.mass = this.targetMass = mass;
     this.scale = Math.cbrt(mass / BASE_MASS);
     this.heading = heading;
-    const R = 0.55 * this.scale;
+    const RW = SHAPE_W * this.scale, RH = SHAPE_H * this.scale;
     const ga = Math.PI * (3 - Math.sqrt(5));
     for (let i = 0; i < N; i++) {
-      const yy = 1 - (i / (N - 1)) * 2, rr = Math.sqrt(1 - yy * yy), th = ga * i;
+      // bottom-heavy: more nodes near the floor, a few heaped on top
+      const yy = 1 - Math.pow(i / (N - 1), 0.8) * 2, rr = Math.sqrt(Math.max(0, 1 - yy * yy)), th = ga * i;
       const o = i * 3;
-      this.x[o] = x + Math.cos(th) * rr * R;
-      this.x[o + 1] = y + R + 0.45 + yy * R;
-      this.x[o + 2] = z + Math.sin(th) * rr * R;
+      this.x[o] = x + Math.cos(th) * rr * RW;
+      this.x[o + 1] = y + RH + 0.45 + yy * RH;
+      this.x[o + 2] = z + Math.sin(th) * rr * RW;
       this.v[o] = this.v[o + 1] = this.v[o + 2] = 0;
     }
     for (let k = 0; k < NPAIRS; k++) {
@@ -181,7 +185,7 @@ export class Slime {
     const vMax = 1.2 + 4.4 * steer;
     const capF = Math.max(0, 1 - vAlong / vMax);
     // viscous floor drag on the whole body, proportional to how much of it is on the floor
-    const drag = 1 - Math.exp(-(this.released ? 0 : 3.2 * Math.min(1, this.groundedRatio * 2.2)) * h);
+    const drag = 1 - Math.exp(-(this.released ? 0 : 3.2 * this.floorFric * Math.min(1, this.groundedRatio * 2.2)) * h);
     const cvx = this.comV[0], cvz = this.comV[2];
     // hydrostatic spreading: the taller the pile, the harder floor nodes are squeezed outward
     let ytop = -Infinity;
@@ -189,6 +193,10 @@ export class Slime {
     const pile = Math.max(0, ytop - (this.minY + this.nodeR));
     // at rest it only slumps a little; while moving, the spreading pressure is almost gone
     const spread = lerp(9, 2, steer) * pile / this.scale;
+    const flat = 1 - pile / (SHAPE_H * this.scale * 1.4);
+    const domeLift = this.overhang || flat <= 0 ? 0 : (0.3 + flat) * lerp(40, 120, tune.gather);
+    let maxHd = 1e-3;
+    if (domeLift > 0) for (let i = 0; i < N; i++) maxHd = Math.max(maxHd, Math.hypot(this.x[i * 3] - cx, this.x[i * 3 + 2] - cz));
     // moving: the body bunches up toward a point just ahead of the centre (teardrop leaning forward)
     const bunch = this.overhang ? 0 : 24 * steer;
     const gpx = cx + dx * R * 0.7, gpy = cy + R * 0.45, gpz = cz + dz * R * 0.7;
@@ -221,17 +229,27 @@ export class Slime {
         az += (gpz - this.x[o + 2]) * bunch;
         ay += Math.max(0, gpy - this.x[o + 1]) * bunch * 1.4;
       }
+      // a puddle that got too flat heaps its middle back up (surface tension rounding the mound)
+      if (domeLift > 0) {
+        const hd = Math.hypot(rx, rz) / maxHd;   // inner nodes are held up into a mound
+        if (hd < 0.8) {
+          const want = this.minY + this.nodeR + SHAPE_H * this.scale * 1.5 * (1 - hd / 0.8);
+          const up = want - this.x[o + 1];
+          if (up > 0) ay += (GRAVITY < 0 ? -GRAVITY : 0) * 0.9 + up * domeLift;
+        }
+      }
       if (this.grounded[i] && hang > 0) { ax += hx * hang; az += hz * hang; ay -= hang * 0.3; }
       if (this.grounded[i] && !this.overhang) {
         const hd = Math.hypot(rx, rz);
         if (hd > 1e-4) { ax += rx / hd * spread; az += rz / hd * spread; }
       }
       // surface tension: only pulls in nodes that strayed beyond the round radius
-      const dist = Math.hypot(rx, ry, rz);
-      const over = dist - R * 1.05;
-      if (over > 0 && dist > 1e-5) {
-        const f = tension * over / dist;
-        ax -= rx * f; ay -= ry * f; az -= rz * f;
+      // (measured against the flat dome, so it gathers into a puddle-mound, never a ball)
+      const ew = SHAPE_W * this.scale * 1.05, eh = SHAPE_H * this.scale * 1.15;
+      const de = Math.sqrt((rx * rx + rz * rz) / (ew * ew) + (ry * ry) / (eh * eh));
+      if (de > 1) {
+        const f = tension * (1 - 1 / de);
+        ax -= rx * f; ay -= ry * f * 1.6; az -= rz * f;
       }
       this.v[o] += ax * h - cvx * drag; this.v[o + 1] += ay * h; this.v[o + 2] += az * h - cvz * drag;
       this.p[o] = this.x[o] + this.v[o] * h;
@@ -270,22 +288,23 @@ export class Slime {
     // centre of mass past the lip: the wet grip weakens (hanging weight wins after a short struggle)
     const fricBase = this.released ? 0 : 22 * (this.overhang ? lerp(0.08, 0.7, tune.edgeHold) : this.unsupported ? lerp(0.2, 0.9, tune.edgeHold) : 1);
     const cover = 0.35 + 0.65 * this.groundedRatio;
-    let gc = 0;
+    let gc = 0, fs = 0;
     for (let i = 0; i < N; i++) {
       const o = i * 3;
       collideSphere(this.p, o, r, contact);
       this.grounded[i] = 0; this.wall[i] = 0;
       if (!contact.hit) continue;
-      if (contact.ny > 0.55) { this.grounded[i] = 1; gc++; } else if (contact.ny > -0.3) this.wall[i] = 1;
+      if (contact.ny > 0.55) { this.grounded[i] = 1; gc++; fs += contact.fric; } else if (contact.ny > -0.3) this.wall[i] = 1;
       if (fricBase <= 0) continue;
       const load = 0.6 + Math.min(1.4, (contact.depth / r) * 6);
-      const k = 1 - Math.exp(-fricBase * cover * load * h);
+      const k = 1 - Math.exp(-fricBase * contact.fric * cover * load * h);
       const mx = this.p[o] - this.x[o], my = this.p[o + 1] - this.x[o + 1], mz = this.p[o + 2] - this.x[o + 2];
       const dn = mx * contact.nx + my * contact.ny + mz * contact.nz;
       const tx = mx - contact.nx * dn, ty = my - contact.ny * dn, tz = mz - contact.nz * dn;
       this.p[o] -= tx * k; this.p[o + 1] -= ty * k; this.p[o + 2] -= tz * k;
     }
     this.groundedCount = gc;
+    if (gc > 0) this.floorFric = fs / gc;
     this.groundedRatio = gc / N;
   }
 

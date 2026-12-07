@@ -12,22 +12,37 @@ export function makeSlimeMaterial(color: number): THREE.MeshPhysicalMaterial {
   const c = new THREE.Color(color);
   const m = new THREE.MeshPhysicalMaterial({
     color: c.clone().lerp(new THREE.Color(0xffffff), 0.45),
-    roughness: 0.035,
+    roughness: 0.06,
     metalness: 0,
     transmission: 0.97,                       // mostly see-through
     thickness: 1.1,
     ior: 1.34,                                // water-like
     attenuationColor: c.clone().lerp(new THREE.Color(0xffffff), 0.1),
-    attenuationDistance: 0.75,                // tint builds up only in the thick core
+    attenuationDistance: 0.55,                // tint builds up only in the thick core
     clearcoat: 1,
     clearcoatRoughness: 0.02,                 // sharp wet highlight
     specularIntensity: 1,
     specularColor: new THREE.Color(0xffffff),
     iridescence: 0.12,                        // faint oily sheen of mucus
     iridescenceIOR: 1.3,
+    sheen: 0.35,                              // soft goo bloom at grazing angles
+    sheenRoughness: 0.5,
+    sheenColor: c.clone().lerp(new THREE.Color(0xffffff), 0.5),
     envMapIntensity: 1.4,
   });
+  const uniforms = { uTime: { value: 0 }, uWob: { value: 0.02 } };
+  m.userData.uniforms = uniforms;
   m.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, uniforms);
+    // slow, lumpy wobble of the skin in world space: reads as soft goo, not a rigid drop
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nuniform float uTime;\nuniform float uWob;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        vec3 wpW = ( modelMatrix * vec4( position, 1.0 ) ).xyz;
+        float wob = sin( wpW.x * 2.1 + uTime * 1.3 + sin( wpW.z * 1.6 + uTime * 0.7 ) )
+                  * sin( wpW.z * 2.6 - uTime * 1.1 ) * 0.6
+                  + sin( wpW.y * 3.4 + wpW.x * 1.2 + uTime * 1.9 ) * 0.4;
+        transformed += normalize( objectNormal ) * wob * uWob;`);
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <transmission_fragment>',
       THREE.ShaderChunk.transmission_fragment.replace(
@@ -42,6 +57,7 @@ export function makeSlimeMaterial(color: number): THREE.MeshPhysicalMaterial {
 const eyeWhite = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.15 });
 const eyePupil = new THREE.MeshStandardMaterial({ color: 0x0a0a10, roughness: 0.1 });
 const eyeGeo = new THREE.SphereGeometry(1, 20, 14);
+const bubbleMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.05, emissive: 0x334455, emissiveIntensity: 0.4 });
 
 export class SlimeSurface {
   mc: MarchingCubes;
@@ -51,6 +67,9 @@ export class SlimeSurface {
   private eyeR: THREE.Group;
   private eyePos = new THREE.Vector3();
   private eyeInit = false;
+  private radii = new Float32Array(N);       // uneven node sizes -> lumpy, organic outline
+  private bubbles: { mesh: THREE.Mesh; node: number; k: number; ph: number; r: number }[] = [];
+  private time = Math.random() * 10;
 
   constructor(scene: THREE.Scene, color: number) {
     this.material = makeSlimeMaterial(color);
@@ -70,13 +89,23 @@ export class SlimeSurface {
     };
     this.eyeL = mkEye(); this.eyeR = mkEye();
     scene.add(this.eyes);
+    for (let i = 0; i < N; i++) this.radii[i] = 0.84 + Math.random() * 0.32;
+    // tiny air bubbles suspended in the goo
+    for (let i = 0; i < 7; i++) {
+      const mesh = new THREE.Mesh(eyeGeo, bubbleMat);
+      scene.add(mesh);
+      this.bubbles.push({ mesh, node: (i * 5 + 3) % N, k: 0.35 + Math.random() * 0.35, ph: Math.random() * 6.28, r: 0.025 + Math.random() * 0.04 });
+    }
   }
 
   update(s: Slime, dt: number, extra: Ball[] = []) {
     const body = s.alive;
     this.mc.visible = body || extra.length > 0;
     this.eyes.visible = body;
+    for (const b of this.bubbles) b.mesh.visible = body;
     if (!body) this.eyeInit = false;
+    this.time += dt;
+    (this.material.userData.uniforms as { uTime: { value: number } }).uTime.value = this.time;
     if (!this.mc.visible) return;
 
     // per-slime bounding cube (no global grid); grows to cover strands flowing in or out
@@ -89,7 +118,7 @@ export class SlimeSurface {
         y0 = Math.min(y0, s.x[o + 1]); y1 = Math.max(y1, s.x[o + 1]);
         z0 = Math.min(z0, s.x[o + 2]); z1 = Math.max(z1, s.x[o + 2]);
       }
-      rmax = 0.5 * s.scale;
+      rmax = 0.44 * s.scale * 1.16;
     }
     for (const b of extra) {
       x0 = Math.min(x0, b.x); x1 = Math.max(x1, b.x);
@@ -97,19 +126,21 @@ export class SlimeSurface {
       z0 = Math.min(z0, b.z); z1 = Math.max(z1, b.z);
       rmax = Math.max(rmax, b.r);
     }
-    const rv = 0.5 * s.scale;                 // visual blob radius per node
+    const rv = 0.44 * s.scale;                // visual blob radius per node
     const margin = rmax * 1.9 + 0.1;
     const L = Math.max(x1 - x0, y1 - y0, z1 - z0) + margin * 2;
     const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, cz = (z0 + z1) / 2;
     this.mc.position.set(cx, cy, cz);
     this.mc.scale.setScalar(L / 2);
+    (this.material.userData.uniforms as { uWob: { value: number } }).uWob.value = (0.035 * s.scale + 0.01) / (L / 2);
     this.mc.reset();
     const rs = rv / L;
     const strength = rs * rs * (ISO + SUB);
     if (body) {
       for (let i = 0; i < N; i++) {
         const o = i * 3;
-        this.mc.addBall((s.x[o] - cx) / L + 0.5, (s.x[o + 1] - cy) / L + 0.5, (s.x[o + 2] - cz) / L + 0.5, strength, SUB);
+        const k = this.radii[i] * this.radii[i];
+        this.mc.addBall((s.x[o] - cx) / L + 0.5, (s.x[o + 1] - cy) / L + 0.5, (s.x[o + 2] - cz) / L + 0.5, strength * k, SUB);
       }
     }
     for (const b of extra) {
@@ -131,15 +162,26 @@ export class SlimeSurface {
       if (f > -0.1 * s.scale) ytop = Math.max(ytop, s.x[o + 1]);
     }
     fx /= wsum; fy /= wsum; fz /= wsum;
-    // sit on the upper-front skin so they read from the high chase camera
-    const target = new THREE.Vector3(fx + dx * rv * 0.7, Math.max(fy + rv * 0.6, ytop + rv * 0.95), fz + dz * rv * 0.7);
+    // fully inside the goo, just under the upper-front skin, seen through the clear body
+    const target = new THREE.Vector3(fx + dx * rv * 0.3, Math.max(fy, ytop - rv * 0.05) + rv * 0.12, fz + dz * rv * 0.3);
     if (!this.eyeInit) { this.eyePos.copy(target); this.eyeInit = true; }
-    this.eyePos.lerp(target, 1 - Math.exp(-dt * 14));
+    this.eyePos.lerp(target, 1 - Math.exp(-dt * 10));
     this.eyes.position.copy(this.eyePos);
-    this.eyes.rotation.set(-0.75, s.heading, 0, 'YXZ'); // pupils tilt up toward the high camera
-    const er = 0.2 * s.scale, sep = 0.3 * s.scale;
+    this.eyes.rotation.set(-0.45, s.heading, 0, 'YXZ'); // look ahead, a little up
+    const er = 0.14 * s.scale, sep = 0.22 * s.scale;
     this.eyeL.scale.setScalar(er); this.eyeR.scale.setScalar(er);
     this.eyeL.position.set(sep, 0, 0); this.eyeR.position.set(-sep, 0, 0);
+
+    for (const b of this.bubbles) {
+      const o = b.node * 3;
+      const w = Math.sin(this.time * 0.8 + b.ph) * 0.06 * s.scale;
+      b.mesh.position.set(
+        s.x[o] + (s.com[0] - s.x[o]) * b.k + w,
+        s.x[o + 1] + (s.com[1] - s.x[o + 1]) * b.k + Math.abs(w),
+        s.x[o + 2] + (s.com[2] - s.x[o + 2]) * b.k - w,
+      );
+      b.mesh.scale.setScalar(b.r * s.scale);
+    }
   }
 
   dispose(scene: THREE.Scene) {
