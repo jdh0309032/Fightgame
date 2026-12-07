@@ -14,6 +14,17 @@
     padding: 6px 14px; border-radius: 999px; background: rgba(10,14,20,.55); backdrop-filter: blur(6px);
     font-size: 15px; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; pointer-events: none; }
   #hud .dead { color: #ff7a7a; } #hud .ok { color: #8dffb0; }
+  #rank { position: fixed; top: calc(env(safe-area-inset-top) + 52px); right: 10px; margin: 0; padding: 6px 8px; list-style: none;
+    border-radius: 10px; background: rgba(10,14,20,.55); backdrop-filter: blur(6px); font-size: 13px; pointer-events: none;
+    font-variant-numeric: tabular-nums; min-width: 128px; }
+  #rank li { display: flex; align-items: center; gap: 6px; padding: 2px 2px; transition: transform .2s; }
+  #rank li b { width: 12px; text-align: right; opacity: .7; font-weight: 600; }
+  #rank li i { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+  #rank li span { flex: 1; }
+  #rank li em { font-style: normal; font-weight: 700; }
+  #rank li.me { color: #8dffb0; }
+  #rank li.out { opacity: .45; }
+  #end small { opacity: .7; }
   #menuBtn { position: fixed; top: calc(env(safe-area-inset-top) + 8px); left: 10px; width: 38px; height: 38px;
     border-radius: 10px; border: 0; background: rgba(10,14,20,.55); color: #fff; font-size: 20px; }
   #menu { position: fixed; top: calc(env(safe-area-inset-top) + 52px); left: 10px; width: 210px; padding: 10px 12px;
@@ -34,6 +45,7 @@
 </head>
 <body>
 <div id="hud"></div>
+<ol id="rank"></ol>
 <button id="menuBtn" aria-label="튜닝">☰</button>
 <div id="menu">
   <label>점성 <span id="vViscosity"></span><input id="viscosity" type="range" min="0" max="1" step="0.01" /></label>

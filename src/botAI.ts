@@ -1,4 +1,3 @@
-import { groundBelow } from './arena';
 import type { Slime } from './xpbd';
 
 export type Persona = 'biter' | 'pouncer' | 'collector';
@@ -7,7 +6,9 @@ export interface Pellet { x: number; y: number; z: number; alive: boolean }
 export class Bot {
   think = 0;
   wantX = 0; wantZ = 1; want = 0;
-  careless = 0;       // seconds left in a "not looking" lapse
+  stuck = 0;
+  detour = 0;
+  detourT = 0;
   perch: [number, number] | null = null;
   constructor(public slime: Slime, public persona: Persona) {}
 
@@ -15,7 +16,6 @@ export class Bot {
     const me = this.slime;
     if (!me.alive) { me.inS = 0; return; }
     this.think -= dt;
-    this.careless = Math.max(0, this.careless - dt);
     if (this.think <= 0) {
       this.think = 0.12 + Math.random() * 0.1;
       this.decide(all, pellets);
@@ -74,13 +74,12 @@ export class Bot {
       if (pounce) {
         // lead the target a little and commit over the lip
         goTo(pounce.com[0] + pounce.comV[0] * 0.5, pounce.com[2] + pounce.comV[2] * 0.5, 1);
-        if (bd < 3.5) this.careless = 0.5;
       } else {
         const p = nearestPellet((q) => q.y > 2.2);
         if (p && Math.hypot(p.x - mx, p.z - mz) < 9) goTo(p.x, p.z, 0.7);
         else {
           if (!this.perch || Math.hypot(this.perch[0] - mx, this.perch[1] - mz) < 1.2 || Math.random() < 0.02) {
-            this.perch = [-5 + Math.random() * 10, -18.2 + Math.random() * 7.5]; // stair treads
+            this.perch = [-10 + Math.random() * 20, -15 + Math.random() * 3.5]; // along the terrace lip
           }
           goTo(this.perch[0], this.perch[1], 0.6);
         }
@@ -108,25 +107,20 @@ export class Bot {
     if (gl < 1e-4) { this.want = 0; return; }
     gx /= gl; gz /= gl;
 
-    // ledge caution (imperfect): probe ahead, slow and veer when the floor vanishes
-    if (this.careless <= 0 && Math.random() < 0.025) this.careless = 0.5 + Math.random() * 0.5;
-    if (this.careless <= 0) {
-      const unsafe = (dx: number, dz: number) => {
-        for (const L of [1.2, 2.2]) {
-          const g = groundBelow(mx + dx * L * me.scale, mz + dz * L * me.scale, my + 0.6);
-          if (g < my - 2.2) return true;
-        }
-        return false;
-      };
-      if (unsafe(gx, gz)) {
-        const lx = -gz, lz = gx;
-        const okL = !unsafe(lx, lz), okR = !unsafe(-lx, -lz);
-        if (okL || okR) { const s = okL ? 1 : -1; gx = gx * 0.2 + lx * s; gz = gz * 0.2 + lz * s; }
-        else { gx = -gx; gz = -gz; }
-        gl = Math.hypot(gx, gz); gx /= gl; gz /= gl;
-        str = Math.min(str, 0.35);
-      }
+    // too-tall ledge ahead, or stuck against something: slide along it for a moment
+    const spd = Math.hypot(me.comV[0], me.comV[2]);
+    if (this.want > 0.4 && spd < 0.35) this.stuck += 0.15; else this.stuck = Math.max(0, this.stuck - 0.1);
+    if ((!me.canClimb && me.stepAhead > 0.15) || this.stuck > 1) {
+      if (this.detour === 0) this.detour = Math.random() < 0.5 ? 1 : -1;
+      this.detourT = 1.2;
+      this.stuck = 0;
     }
+    if (this.detourT > 0) {
+      this.detourT -= 0.15;
+      const lx = -gz * this.detour, lz = gx * this.detour;
+      gx = gx * 0.25 + lx; gz = gz * 0.25 + lz;
+      gl = Math.hypot(gx, gz); gx /= gl; gz /= gl;
+    } else this.detour = 0;
     this.wantX = gx; this.wantZ = gz; this.want = str;
   }
 }

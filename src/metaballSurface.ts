@@ -132,7 +132,7 @@ export class SlimeSurface {
     const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, cz = (z0 + z1) / 2;
     this.mc.position.set(cx, cy, cz);
     this.mc.scale.setScalar(L / 2);
-    (this.material.userData.uniforms as { uWob: { value: number } }).uWob.value = (0.035 * s.scale + 0.01) / (L / 2);
+    (this.material.userData.uniforms as { uWob: { value: number } }).uWob.value = (0.06 * s.scale + 0.015) / (L / 2);
     this.mc.reset();
     const rs = rv / L;
     const strength = rs * rs * (ISO + SUB);

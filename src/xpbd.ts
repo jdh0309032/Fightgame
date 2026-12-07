@@ -1,7 +1,7 @@
 import { collideSphere, groundBelow, type Contact } from './arena';
 
 /** Player-tweakable feel (0..1). */
-export const tune = { viscosity: 0.55, gather: 0.5, edgeHold: 0.5 };
+export const tune = { viscosity: 0.4, gather: 0.45, edgeHold: 0.5 };
 
 export const N = 16;
 export const BASE_MASS = 1;
@@ -26,7 +26,7 @@ const PI: number[] = [], PJ: number[] = [];
 for (let i = 0; i < N; i++) for (let j = i + 1; j < N; j++) { PI.push(i); PJ.push(j); }
 export const NPAIRS = PI.length;
 
-const contact: Contact = { nx: 0, ny: 0, nz: 0, depth: 0, hit: false, fric: 1 };
+const contact: Contact = { nx: 0, ny: 0, nz: 0, depth: 0, hit: false, fric: 1, side: false, sideWall: false };
 
 export class Slime {
   x = new Float32Array(N * 3);
@@ -49,7 +49,11 @@ export class Slime {
   groundedCount = 0;
   overhang = false;
   unsupported = false;
-  floorFric = 1;       // average grip of what we're standing on (ice ≪ mud)
+  floorFric = 1;
+  stepAhead = 0;        // height of the ledge in front of us
+  canClimb = true;      // ledges lower than our own height can be climbed
+  grade = 0;            // rise per metre along our heading on a ramp (+ up, - down)
+  // ^ floorFric: average grip of what we're standing on (ice ≪ mud)
   released = false;
   descendT = 0;
   minY = 0;
@@ -67,6 +71,8 @@ export class Slime {
 
   get nodeR() { return 0.34 * this.scale; }
   get nodeMass() { return this.mass / N; }
+  /** Rough standing height of the mound; sets which ledges are climbable. */
+  get height() { return 0.95 * this.scale; }
   get radius() { return 0.95 * this.scale; }
   get dirX() { return Math.sin(this.heading); }
   get dirZ() { return Math.cos(this.heading); }
@@ -147,7 +153,18 @@ export class Slime {
     // overhang: few nodes on ground and centre of mass has nothing under it
     const [cx, cy, cz] = this.com;
     const g = groundBelow(cx, cz, cy + 0.2);
-    const unsupported = cy - g > 0.62 * this.scale + 0.2;
+    let unsupported = cy - g > 0.62 * this.scale + 0.2;
+
+    // what's in front: a ledge we can heave ourselves onto only if it's lower than we are tall
+    const reach = SHAPE_W * this.scale + 0.35;
+    const here = g > -1e8 ? g : cy - this.scale;
+    const ahead = groundBelow(cx + this.dirX * reach, cz + this.dirZ * reach, here + 10);
+    this.stepAhead = Math.max(0, ahead - here);
+    this.canClimb = this.stepAhead < this.height;
+    const rise = (Math.max(ahead, -1e8 < ahead ? ahead : here) - here) / reach;
+    this.grade = ahead > -1e8 && Math.abs(rise) < 0.45 ? rise : 0;
+    // heaving up a ledge is not hanging off one
+    if (this.inS > 0.1 && this.canClimb && this.stepAhead > 0.15) { unsupported = false; this.released = false; }
     this.unsupported = unsupported;
     this.overhang = this.groundedRatio < OVERHANG_CUTOFF && unsupported;
     if (this.groundedCount <= 2 && this.comV[1] < -0.15 && unsupported) this.descendT += dt;
@@ -177,15 +194,18 @@ export class Slime {
     const dx = this.dirX, dz = this.dirZ;
     const R = 0.55 * this.scale;
     const steer = this.overhang ? 0 : this.inS;
-    const traction = 120 * steer / Math.pow(this.scale, 0.35);
-    const tension = this.overhang ? 0 : lerp(1, 10, tune.gather);
+    const traction = 140 * steer * Math.pow(this.scale, -0.8);
+    const sizeSpeed = Math.pow(this.scale, -0.75); // small ones zip, big ones lumber
+    const tension = this.overhang ? 0 : lerp(0.6, 7, tune.gather);
     const airCtl = this.groundedCount === 0 ? 0.12 : 1;
     // traction fades out as forward speed approaches the cap (no runaway rolling)
     const vAlong = this.comV[0] * dx + this.comV[2] * dz;
-    const vMax = 1.2 + 4.4 * steer;
+    // ramps: crawling up is slow, oozing down is fast
+    const slopeK = this.grade > 0 ? 1 / (1 + 4 * this.grade) : 1 - 2.5 * this.grade;
+    const vMax = (1.0 + 4.2 * steer) * sizeSpeed * slopeK;
     const capF = Math.max(0, 1 - vAlong / vMax);
     // viscous floor drag on the whole body, proportional to how much of it is on the floor
-    const drag = 1 - Math.exp(-(this.released ? 0 : 3.2 * this.floorFric * Math.min(1, this.groundedRatio * 2.2)) * h);
+    const drag = 1 - Math.exp(-(this.released ? 0 : 2.4 * this.floorFric * this.scale * Math.min(1, this.groundedRatio * 2.2)) * h);
     const cvx = this.comV[0], cvz = this.comV[2];
     // hydrostatic spreading: the taller the pile, the harder floor nodes are squeezed outward
     let ytop = -Infinity;
@@ -222,11 +242,13 @@ export class Slime {
         const low = 0.35 + 0.65 * smooth(0.35 * R, -0.45 * R, ry); // pushes like a foot, not a wheel
         const w = (0.12 + 0.88 * front) * low * traction * airCtl * capF;
         ax += dx * w; az += dz * w;
-        if (this.wall[i] && front > 0.3) ay += 30 * steer; // creep up walls/steps
+        // heave up a ledge: only when it's lower than our own height
+        if (this.wall[i] && front > 0.3 && this.canClimb) ay += (40 + 45 * this.stepAhead) * steer * Math.sqrt(this.scale);
       }
       if (bunch > 0) {
-        ax += (gpx - this.x[o]) * bunch;
-        az += (gpz - this.x[o + 2]) * bunch;
+        // gather toward the centre, plus a forward lean that fades at top speed (no free thrust)
+        ax += ((cx - this.x[o]) + (gpx - cx) * capF) * bunch;
+        az += ((cz - this.x[o + 2]) + (gpz - cz) * capF) * bunch;
         ay += Math.max(0, gpy - this.x[o + 1]) * bunch * 1.4;
       }
       // a puddle that got too flat heaps its middle back up (surface tension rounding the mound)
@@ -260,9 +282,9 @@ export class Slime {
 
   /** Viscoelastic distance constraints with shear thinning. */
   solveShape() {
-    const base = lerp(0.0003, 0.0025, tune.viscosity);
+    const base = lerp(0.00012, 0.0013, tune.viscosity);
     const minD = this.nodeR * 1.0;
-    const thin = 0.45;
+    const thin = 0.7;
     const p = this.p, v = this.v;
     for (let k = 0; k < NPAIRS; k++) {
       const a = PI[k] * 3, b = PJ[k] * 3;
@@ -286,7 +308,7 @@ export class Slime {
   solveTerrain(h: number) {
     const r = this.nodeR;
     // centre of mass past the lip: the wet grip weakens (hanging weight wins after a short struggle)
-    const fricBase = this.released ? 0 : 22 * (this.overhang ? lerp(0.08, 0.7, tune.edgeHold) : this.unsupported ? lerp(0.2, 0.9, tune.edgeHold) : 1);
+    const fricBase = this.released ? 0 : 22 * Math.pow(this.scale, 0.8) * (this.overhang ? lerp(0.08, 0.7, tune.edgeHold) : this.unsupported ? lerp(0.2, 0.9, tune.edgeHold) : 1);
     const cover = 0.35 + 0.65 * this.groundedRatio;
     let gc = 0, fs = 0;
     for (let i = 0; i < N; i++) {
@@ -294,10 +316,15 @@ export class Slime {
       collideSphere(this.p, o, r, contact);
       this.grounded[i] = 0; this.wall[i] = 0;
       if (!contact.hit) continue;
-      if (contact.ny > 0.55) { this.grounded[i] = 1; gc++; fs += contact.fric; } else if (contact.ny > -0.3) this.wall[i] = 1;
+      // inclined floors are slicker: goo creeps down a slope instead of sticking to it
+      const tilt = Math.min(1, Math.max(0, (0.997 - contact.ny) / 0.025));
+      const cf = contact.fric * (1 - 0.8 * tilt);
+      if (contact.ny > 0.55) { this.grounded[i] = 1; gc++; fs += cf; }
+      if (contact.side && !contact.sideWall) this.wall[i] = 1; // a ledge face (arena walls are never climbable)
+      else if (contact.ny <= 0.55 && contact.ny > -0.3 && !contact.sideWall) this.wall[i] = 1;
       if (fricBase <= 0) continue;
       const load = 0.6 + Math.min(1.4, (contact.depth / r) * 6);
-      const k = 1 - Math.exp(-fricBase * contact.fric * cover * load * h);
+      const k = 1 - Math.exp(-fricBase * cf * cover * load * h);
       const mx = this.p[o] - this.x[o], my = this.p[o + 1] - this.x[o + 1], mz = this.p[o + 2] - this.x[o + 2];
       const dn = mx * contact.nx + my * contact.ny + mz * contact.nz;
       const tx = mx - contact.nx * dn, ty = my - contact.ny * dn, tz = mz - contact.nz * dn;
@@ -321,7 +348,7 @@ export class Slime {
       this.x[o] = this.p[o]; this.x[o + 1] = this.p[o + 1]; this.x[o + 2] = this.p[o + 2];
     }
     mx /= N; my /= N; mz /= N;
-    const keep = Math.exp(-lerp(3, 9, tune.viscosity) * h);
+    const keep = Math.exp(-lerp(2, 7, tune.viscosity) * h);
     const air = Math.exp(-0.15 * h);
     for (let i = 0; i < N; i++) {
       const o = i * 3;

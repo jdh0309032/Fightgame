@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { buildArenaMeshes, groundBelow, randomGroundPoint, FALL_Y, SPAWNS, SPAWN_Y } from './arena';
+import { buildArenaMeshes, groundBelow, randomGroundPoint, FALL_Y, SPAWNS } from './arena';
 import { Slime, stepPhysics, tune, N, BASE_MASS, RESPAWN_MASS, MIN_MASS } from './xpbd';
 import { SlimeSurface, makeSlimeMaterial } from './metaballSurface';
 import { resolveCombat, resetCombat, type CombatEvent } from './combatRules';
@@ -10,7 +10,6 @@ import { flowFromPoint, updateFlows, ballsFor, resetFlows, type Ball } from './a
 
 const ROUND_TIME = 75;
 const RESPAWN_DELAY = 1.8;
-const NO_RESPAWN_LAST = 10;
 const FIXED_DT = 1 / 60;
 const PELLETS = 30;
 const PELLET_MASS = 0.07;
@@ -82,11 +81,22 @@ let timeLeft = ROUND_TIME;
 let over = false;
 let acc = 0;
 const events: CombatEvent[] = [];
+const peak = new Map<Slime, number>(); // best size reached this round
 
-function spawnSlime(s: Slime, idx: number, mass: number) {
-  const [sx, sz] = SPAWNS[idx % SPAWNS.length];
-  const jitter = (Math.random() - 0.5) * 1.2;
-  s.spawn(sx + jitter, SPAWN_Y, sz, mass, 0);
+/** Respawn at the spawn point farthest from everyone else (infinite lives). */
+function spawnSlime(s: Slime, idx: number, mass: number, initial = false) {
+  let best = SPAWNS[idx % SPAWNS.length];
+  if (!initial) {
+    let bd = -1;
+    for (const sp of SPAWNS) {
+      let d = Infinity;
+      for (const o of slimes) if (o !== s && o.alive) d = Math.min(d, Math.hypot(o.com[0] - sp[0], o.com[2] - sp[1]));
+      d += Math.random() * 2;
+      if (d > bd) { bd = d; best = sp; }
+    }
+  }
+  const x = best[0] + (Math.random() - 0.5) * 1.2, z = best[1] + (Math.random() - 0.5) * 1.2;
+  s.spawn(x, groundBelow(x, z, 5), z, mass, Math.random() * 6.28);
   s.respawnT = 0;
 }
 
@@ -95,7 +105,7 @@ function resetRound() {
   resetCombat();
   resetFlows();
   trail.reset();
-  slimes.forEach((s, i) => spawnSlime(s, i, BASE_MASS));
+  slimes.forEach((s, i) => { spawnSlime(s, [0, 1, 4, 3][i], BASE_MASS, true); peak.set(s, BASE_MASS); });
   pellets.forEach(placePellet);
   camTarget.copy(new THREE.Vector3(player.com[0], player.com[1], player.com[2]));
   endEl.classList.remove('show');
@@ -172,6 +182,7 @@ function updateCamera(dt: number, snap = false) {
 const hudEl = document.getElementById('hud')!;
 const endEl = document.getElementById('end')!;
 const survEl = document.getElementById('survivors')!;
+const rankEl = document.getElementById('rank')!;
 document.getElementById('again')!.addEventListener('click', resetRound);
 const menuBtn = document.getElementById('menuBtn')!;
 const menuEl = document.getElementById('menu')!;
@@ -190,22 +201,30 @@ function updateHud(dt: number) {
   hudT -= dt;
   if (hudT > 0) return;
   hudT = 0.08;
-  let state: string;
-  if (player.alive) state = '<span class="ok">생존</span>';
-  else if (timeLeft > NO_RESPAWN_LAST && player.respawnT > 0) state = `<span class="dead">낙하 · ${player.respawnT.toFixed(1)}s</span>`;
-  else state = '<span class="dead">탈락</span>';
-  const size = player.alive ? player.mass.toFixed(2) : '0.00';
-  hudEl.innerHTML = `⏱ ${timeLeft.toFixed(1)} · 크기 ${size} · ${state}`;
+  const order = ranking();
+  const myRank = order.indexOf(player) + 1;
+  const state = player.alive
+    ? `<span class="ok">${myRank}위</span>`
+    : `<span class="dead">먹힘 · ${player.respawnT.toFixed(1)}s</span>`;
+  hudEl.innerHTML = `⏱ ${timeLeft.toFixed(1)} · 크기 ${sizeOf(player).toFixed(2)} · ${state}`;
+  rankEl.innerHTML = order.map((s, i) =>
+    `<li class="${s === player ? 'me' : ''}${s.alive ? '' : ' out'}"><b>${i + 1}</b><i style="background:${hex(s.color)}"></i><span>${s.name}</span><em>${sizeOf(s).toFixed(2)}</em></li>`).join('');
+}
+
+const hex = (c: number) => '#' + c.toString(16).padStart(6, '0');
+const sizeOf = (s: Slime) => (s.alive ? s.targetMass : 0);
+/** Live ranking: biggest right now first; ties (e.g. both respawning) broken by best size this round. */
+function ranking(): Slime[] {
+  return [...slimes].sort((a, b) => sizeOf(b) - sizeOf(a) || (peak.get(b) ?? 0) - (peak.get(a) ?? 0));
 }
 
 function finishRound() {
   over = true;
-  const surv = slimes.filter((s) => s.alive && s.com[1] > -1.5 && groundBelow(s.com[0], s.com[2], s.com[1] + 1) > -Infinity);
-  surv.sort((a, b) => b.mass - a.mass);
-  survEl.innerHTML = surv.length
-    ? surv.map((s) => `<li style="color:#${s.color.toString(16).padStart(6, '0')}">${s.name} · 크기 ${s.mass.toFixed(2)}</li>`).join('')
-    : '<li>생존자 없음</li>';
-  endEl.querySelector('h2')!.textContent = surv.includes(player) ? '생존!' : '탈락';
+  const order = ranking();
+  survEl.innerHTML = order.map((s, i) =>
+    `<li style="color:${hex(s.color)}">${i + 1}위 ${s.name} · 크기 ${sizeOf(s).toFixed(2)} <small>(최고 ${(peak.get(s) ?? 0).toFixed(2)})</small></li>`).join('');
+  const r = order.indexOf(player) + 1;
+  endEl.querySelector('h2')!.textContent = r === 1 ? '1위! 제일 큰 슬라임' : `${r}위`;
   endEl.classList.add('show');
   player.inS = 0; drag = null; stickEl.style.display = 'none';
 }
@@ -227,6 +246,7 @@ function fixedStep(dt: number) {
   for (let i = 0; i < slimes.length; i++) {
     const s = slimes[i];
     if (s.alive) {
+      peak.set(s, Math.max(peak.get(s) ?? 0, s.targetMass));
       if (s.com[1] < FALL_Y || s.mass < MIN_MASS * 0.999) knockOut(s);
       else {
         // pellets
@@ -245,8 +265,7 @@ function fixedStep(dt: number) {
     } else if (!over && s.respawnT > 0) {
       s.respawnT -= dt;
       if (s.respawnT <= 0) {
-        if (timeLeft > NO_RESPAWN_LAST) spawnSlime(s, i, RESPAWN_MASS);
-        else s.respawnT = 0;
+        spawnSlime(s, i, RESPAWN_MASS);
       }
     }
   }

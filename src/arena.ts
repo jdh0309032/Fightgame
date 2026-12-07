@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 
 /** What a surface is made of: drives friction and look. */
-export type Surface = 'paver' | 'stone' | 'mud' | 'slate' | 'ice' | 'moss' | 'wood' | 'rock';
-const FRICTION: Record<Surface, number> = { paver: 1, stone: 1, mud: 1.5, slate: 0.9, ice: 0.22, moss: 1.2, wood: 0.85, rock: 1.05 };
+export type Surface = 'paver' | 'stone' | 'mud' | 'slate' | 'ice' | 'moss' | 'wood' | 'rock' | 'wall';
+const FRICTION: Record<Surface, number> = { paver: 1, stone: 1, mud: 1.6, slate: 0.9, ice: 0.25, moss: 1.15, wood: 0.85, rock: 1.05, wall: 1 };
 
 /** Solid block, optionally tilted around the X axis (ramps run along +z, downhill when a > 0). */
 export interface Block {
@@ -13,7 +13,7 @@ export interface Block {
   fric: number;
 }
 
-export interface Contact { nx: number; ny: number; nz: number; depth: number; hit: boolean; fric: number }
+export interface Contact { nx: number; ny: number; nz: number; depth: number; hit: boolean; fric: number; side: boolean; sideWall: boolean }
 
 const blocks: Block[] = [];
 
@@ -34,30 +34,41 @@ function ramp(x0: number, x1: number, z0: number, y0: number, z1: number, y1: nu
   blocks.push({ cx: (x0 + x1) / 2, cy: ty - hy * ca, cz: tz - hy * sa, hx: (x1 - x0) / 2, hy, hz, a, ca, sa, surf, fric: FRICTION[surf] });
 }
 
-// Layout (y up, +z downhill, away from the camera)
-box(-8, 8, -30, -19, 6, 'paver');                 // upper plateau: old paving
-box(-2.6, 2.6, -25.4, -22, 6.45, 'rock', 5.5);     // low rock dais on the plateau
-box(8, 11.6, -24, -20.6, 6, 'paver');             // plateau shoulder to the bypass
-box(-7, 7, -19, -16, 4.8, 'stone');               // step 1
-box(-7, 7, -16, -13, 3.6, 'stone');               // step 2
-box(-7, 7, -13, -10, 2.4, 'stone');               // step 3
-ramp(-7, 7, -10, 2.4, 4, 0, 'mud');               // wide muddy slope (grippy)
-box(-8, 8, 4, 10, 0, 'slate');                    // lower floor: wet slate
-box(-8, 8, 10, 16, 0, 'ice');                     //   slick glaze band (open sides!)
-box(-8, 8, 16, 22, 0, 'moss');                    //   mossy far end
-box(3, 5.6, 6.4, 8.6, 0.42, 'rock', -0.5);        // low rock ledges to flow over
-box(-5.8, -3, 17.2, 19.6, 0.42, 'rock', -0.5);
-ramp(10, 11.6, -20.6, 6, 10, 0, 'wood', 0.5);     // narrow plank bypass
-box(8, 11.6, 10, 12.5, 0, 'wood');                // bypass joins the lower floor
+// Layout: a walled arena, nothing to fall off. y up; +z is away from the camera.
+// floor zones (all at y = 0)
+box(-12, 12, -16, -4, 0, 'slate');
+box(-12, 0, -4, 6, 0, 'moss');
+box(0, 12, -4, 6, 0, 'ice');                      // slick rink
+box(-12, -3, 6, 16, 0, 'mud');                    // sticky bog
+box(-3, 12, 6, 16, 0, 'paver');
+// back terrace and the ways up to it
+box(-12, 12, -16, -11, 2.4, 'stone');             // terrace 2.4 high
+box(-11, -6, -11, -9.5, 1.8, 'stone');            // stairs: 0.6 per step (anyone can climb)
+box(-11, -6, -9.5, -8, 1.2, 'stone');
+box(-11, -6, -8, -6.5, 0.6, 'stone');
+box(-3, 3, -11, -8.4, 1.2, 'rock');               // two tall 1.2 ledges: big slimes only
+ramp(6, 11, -11, 2.4, -1, 0, 'wood', 3);          // long ramp: slow up, fast down
+// a mossy ridge to flow over and slide off
+ramp(-10, -2, 0.5, 0, 3, 0.9, 'moss', 2);
+box(-10, -2, 3, 5, 0.9, 'moss');
+ramp(-10, -2, 5, 0.9, 7.5, 0, 'moss', 2);
+// low rock ledges of different heights
+box(3, 6, 9, 11, 0.35, 'rock', -0.5);
+box(7.5, 10.5, 11.5, 14.5, 0.8, 'rock', -0.5);
+box(-6, -4, 11, 13, 0.55, 'rock', -0.5);
+// walls all round (too tall for anyone)
+box(-12.6, -12, -16.6, 16.6, 6, 'wall');
+box(12, 12.6, -16.6, 16.6, 6, 'wall');
+box(-12.6, 12.6, -16.6, -16, 6, 'wall');
+box(-12.6, 12.6, 16, 16.6, 4, 'wall');
 
 export const ARENA_BLOCKS: readonly Block[] = blocks;
 export const FALL_Y = -5;
-export const SPAWNS: [number, number][] = [[-5, -27], [-1.7, -27.5], [1.7, -27.5], [5, -27]];
-export const SPAWN_Y = 6;
+export const SPAWNS: [number, number][] = [[-8, -2], [3, 13], [-8, 14], [8, 2], [0, -14], [-6, -13], [4, -6], [-3, 9]];
 
 /** Push sphere (p[o..o+2], radius r) out of all blocks. Writes the most floor-like contact into out. */
 export function collideSphere(p: Float32Array, o: number, r: number, out: Contact): void {
-  out.hit = false; out.ny = -2; out.depth = 0; out.fric = 1;
+  out.hit = false; out.ny = -2; out.depth = 0; out.fric = 1; out.side = false; out.sideWall = false;
   for (let i = 0; i < blocks.length; i++) {
     const b = blocks[i];
     const dx = p[o] - b.cx, dy = p[o + 1] - b.cy, dz = p[o + 2] - b.cz;
@@ -82,6 +93,7 @@ export function collideSphere(p: Float32Array, o: number, r: number, out: Contac
     }
     const wx = ex, wy = ey * b.ca - ez * b.sa, wz = ey * b.sa + ez * b.ca;
     p[o] += wx * depth; p[o + 1] += wy * depth; p[o + 2] += wz * depth;
+    if (Math.abs(wy) < 0.5) { out.side = true; if (b.surf === 'wall') out.sideWall = true; }
     if (!out.hit || wy > out.ny) { out.nx = wx; out.ny = wy; out.nz = wz; out.depth = depth; out.hit = true; out.fric = b.fric; }
   }
 }
@@ -114,8 +126,8 @@ export function groundTilt(x: number, z: number, yMax = 1e9): { y: number; a: nu
 
 export function randomGroundPoint(rng = Math.random): [number, number, number] {
   for (let k = 0; k < 200; k++) {
-    const x = -7.6 + rng() * 19, z = -29.5 + rng() * 51;
-    const y = groundBelow(x, z);
+    const x = -11.3 + rng() * 22.6, z = -15.3 + rng() * 30.6;
+    const y = groundBelow(x, z, 5);
     if (y < -1) continue;
     const e = 0.5;
     if (groundBelow(x + e, z, y + 0.3) < y - 0.3 || groundBelow(x - e, z, y + 0.3) < y - 0.3) continue;
@@ -229,6 +241,20 @@ const PAINT: Record<Surface | 'cliff', Painter> = {
     speckle(g, S, rnd, 300, 40, 8, 45, 24, 10);
     speckle(g, S, rnd, 1500, 40, 6, 45, 25, 1.8);
   },
+  wall(g, S, rnd) {
+    g.fillStyle = '#2b2a2e'; g.fillRect(0, 0, S, S);
+    const rows = 5, rh = S / rows;
+    for (let r = 0; r < rows; r++) {
+      let x = r % 2 ? -rh : 0;
+      while (x < S) {
+        const w = rh * (1.6 + rnd() * 0.8);
+        g.fillStyle = hsl(30, 6, 34 + rnd() * 12);
+        g.fillRect(x + 2, r * rh + 2, w - 4, rh - 4);
+        x += w;
+      }
+    }
+    speckle(g, S, rnd, 900, 30, 6, 40, 20, 1.6);
+  },
   cliff(g, S, rnd) {
     g.fillStyle = '#2c2a2e'; g.fillRect(0, 0, S, S);
     for (let i = 0; i < 70; i++) {
@@ -243,8 +269,8 @@ const PAINT: Record<Surface | 'cliff', Painter> = {
   },
 };
 
-const ROUGH: Record<Surface | 'cliff', number> = { paver: 0.85, stone: 0.8, mud: 0.5, slate: 0.35, ice: 0.08, moss: 0.95, wood: 0.75, rock: 0.9, cliff: 0.95 };
-const TILE: Record<Surface | 'cliff', number> = { paver: 2.4, stone: 3, mud: 3.5, slate: 2.2, ice: 4, moss: 3, wood: 1.6, rock: 1.8, cliff: 4 };
+const ROUGH: Record<Surface | 'cliff', number> = { wall: 0.9, paver: 0.85, stone: 0.8, mud: 0.5, slate: 0.35, ice: 0.08, moss: 0.95, wood: 0.75, rock: 0.9, cliff: 0.95 };
+const TILE: Record<Surface | 'cliff', number> = { wall: 3, paver: 2.4, stone: 3, mud: 3.5, slate: 2.2, ice: 4, moss: 3, wood: 1.6, rock: 1.8, cliff: 4 };
 
 function makeMaterial(kind: Surface | 'cliff', seed: number) {
   const S = 256;
@@ -270,7 +296,7 @@ export function buildArenaMeshes(scene: THREE.Scene): void {
     const uv = geo.attributes.uv as THREE.BufferAttribute;
     const pos = geo.attributes.position as THREE.BufferAttribute;
     const nrm = geo.attributes.normal as THREE.BufferAttribute;
-    const top = TILE[b.surf], side = b.surf === 'rock' ? TILE.rock : TILE.cliff;
+    const top = TILE[b.surf], side = b.surf === 'rock' || b.surf === 'wall' ? TILE[b.surf] : TILE.cliff;
     for (let i = 0; i < uv.count; i++) {
       const nx = Math.abs(nrm.getX(i)), ny = Math.abs(nrm.getY(i));
       const k = ny > 0.5 ? top : side;
@@ -280,7 +306,7 @@ export function buildArenaMeshes(scene: THREE.Scene): void {
       uv.setXY(i, u / k, ny > 0.5 ? v / k : 1 + v / k);
     }
     // BoxGeometry groups: +x, -x, +y, -y, +z, -z
-    const sideMat = b.surf === 'rock' ? mat('rock') : mat('cliff');
+    const sideMat = b.surf === 'rock' || b.surf === 'wall' ? mat(b.surf) : mat('cliff');
     const m = new THREE.Mesh(geo, [sideMat, sideMat, mat(b.surf), sideMat, sideMat, sideMat]);
     m.position.set(b.cx, b.cy, b.cz);
     m.rotation.x = b.a;
@@ -289,32 +315,8 @@ export function buildArenaMeshes(scene: THREE.Scene): void {
     scene.add(m);
   }
 
-  // rock pillars holding the arena up out of the abyss (visual only, all below the playable surface)
-  const pillarMat = mat('cliff');
-  const pillar = (x: number, z: number, r: number, h: number, top = -2.9) => {
-    const p = new THREE.Mesh(new THREE.CylinderGeometry(r, r * 0.35, h, 9, 1), pillarMat);
-    p.position.set(x, top - h / 2, z); p.rotation.y = x * 1.7 + z;
-    scene.add(p);
-  };
-  pillar(0, -24.5, 6, 34); pillar(0, -14.5, 5, 30); pillar(0, -3, 4, 26, -1.2);
-  pillar(-3, 9, 5, 30); pillar(3.5, 17, 5.5, 32); pillar(10.8, -5, 1.4, 24, -0.4);
-
-  // drifting rock islands far below for depth
-  const rnd = seeded(99);
-  for (let i = 0; i < 14; i++) {
-    const r = 1 + rnd() * 3;
-    const isl = new THREE.Mesh(new THREE.DodecahedronGeometry(r, 0), pillarMat);
-    const side = rnd() < 0.5 ? -1 : 1;
-    isl.position.set(side * (14 + rnd() * 22), -10 - rnd() * 22, -34 + rnd() * 66);
-    isl.scale.y = 0.6; isl.rotation.set(rnd() * 3, rnd() * 3, 0);
-    scene.add(isl);
-  }
-
-  // faint warning glow on the lower floor's open edges (visual only, no collision)
-  const stripMat = new THREE.MeshBasicMaterial({ color: 0xffc86b, transparent: true, opacity: 0.28 });
-  const mk = (w: number, d: number, x: number, z: number) => {
-    const s = new THREE.Mesh(new THREE.PlaneGeometry(w, d), stripMat);
-    s.rotation.x = -Math.PI / 2; s.position.set(x, 0.012, z); scene.add(s);
-  };
-  mk(0.2, 18, -7.9, 13); mk(0.2, 6, 7.9, 7); mk(0.2, 9.5, 7.9, 17.25); mk(16, 0.2, 0, 21.9);
+  // ground beyond the walls, so the arena sits in a landscape rather than floating
+  const outside = new THREE.Mesh(new THREE.PlaneGeometry(160, 160), new THREE.MeshStandardMaterial({ color: 0x2c3a2a, roughness: 1 }));
+  outside.rotation.x = -Math.PI / 2; outside.position.y = -0.02; outside.receiveShadow = true;
+  scene.add(outside);
 }
