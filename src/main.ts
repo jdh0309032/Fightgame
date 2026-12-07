@@ -6,6 +6,7 @@ import { SlimeSurface, makeSlimeMaterial } from './metaballSurface';
 import { resolveCombat, resetCombat, type CombatEvent } from './combatRules';
 import { Bot, type Pellet } from './botAI';
 import { SlimeTrail } from './trail';
+import { Droplets } from './droplets';
 import { flowFromPoint, flowFromSlime, updateFlows, ballsFor, resetFlows, type Ball } from './absorb';
 import { Net } from './net';
 import { MAPS, mapById, loadMap, type MapDef } from './maps';
@@ -14,8 +15,8 @@ import type { Kit } from './kit';
 
 const RESPAWN_DELAY = 1.8;
 const FIXED_DT = 1 / 60;
-const PELLETS = 60;
-const PELLET_MASS = 0.07;
+const PELLETS = 100;
+const PELLET_MASS = 0.12;
 
 const store = {
   get(k: string) { try { return localStorage.getItem(k); } catch { return null; } },
@@ -49,6 +50,7 @@ sun.shadow.radius = 3;
 scene.add(sun, sun.target);
 
 const trail = new SlimeTrail(scene);
+const droplets = new Droplets(scene);
 const camera = new THREE.PerspectiveCamera(52, 1, 0.1, 260);
 
 // ---------- actors ----------
@@ -84,17 +86,22 @@ function dressBots() {
 }
 dressBots();
 
-// pellets
-const pelletMat = makeSlimeMaterial(0x9dff7a);
+// pellets: candy-coloured jelly beads, drawn as one instanced mesh
+const pelletMat = makeSlimeMaterial(0xffffff);
 pelletMat.thickness = 0.3;
-const pelletGeo = new THREE.SphereGeometry(0.22, 14, 10);
-interface PelletObj extends Pellet { mesh: THREE.Mesh; t: number; phase: number; gen: number }
+pelletMat.transmission = 0.55;
+pelletMat.attenuationDistance = 0.3;
+const pelletGeo = new THREE.SphereGeometry(0.3, 14, 10);
+const PELLET_COLS = [0xff6f9e, 0xffb347, 0xffe156, 0x7ee07a, 0x5ec8ff, 0xb48bff];
+const pelletMesh = new THREE.InstancedMesh(pelletGeo, pelletMat, PELLETS);
+pelletMesh.castShadow = true;
+pelletMesh.frustumCulled = false;
+scene.add(pelletMesh);
+interface PelletObj extends Pellet { mesh: THREE.Object3D; t: number; phase: number; gen: number }
 const pellets: PelletObj[] = [];
 for (let i = 0; i < PELLETS; i++) {
-  const mesh = new THREE.Mesh(pelletGeo, pelletMat);
-  mesh.castShadow = true;
-  scene.add(mesh);
-  pellets.push({ x: 0, y: 0, z: 0, alive: false, mesh, t: 0, phase: Math.random() * 6.28, gen: 0 });
+  pelletMesh.setColorAt(i, new THREE.Color(PELLET_COLS[i % PELLET_COLS.length]));
+  pellets.push({ x: 0, y: 0, z: 0, alive: false, mesh: new THREE.Object3D(), t: 0, phase: Math.random() * 6.28, gen: 0 });
 }
 /** Same (index, generation) -> same spot and delay on every client. */
 function rngFor(i: number, gen: number) {
@@ -117,7 +124,7 @@ function eatPellet(i: number, gen: number) {
   const p = pellets[i];
   p.gen = pelletGens[i] = gen;
   p.alive = false;
-  p.t = 3 + rngFor(i, gen)() * 4;
+  p.t = 1.2 + rngFor(i, gen)() * 2;
 }
 
 // ---------- map ----------
@@ -128,6 +135,7 @@ function setMap(def: MapDef) {
   mapDef = def;
   store.set('slime.map', def.id);
   for (const s of slimes) { s.alive = false; s.transitT = 0; s.hidden = false; }
+  clearOccluders();
   kit = loadMap(def, scene, kit);
   kit.food = {
     pellets,
@@ -220,6 +228,7 @@ function startGame() {
   resetCombat();
   resetFlows();
   trail.reset();
+  droplets.reset();
   slimes.forEach((s, i) => { if (s.remote) return; spawnSlime(s, [0, 1, 4, 3, 10, 11][i] ?? i, BASE_MASS, true); peak.set(s, BASE_MASS); });
   if (mode === 'lobby') player.heading = Math.PI; // face the camera in the lobby
   pellets.forEach(placePellet);
@@ -318,6 +327,51 @@ function updateCamera(dt: number, snap = false) {
   camera.lookAt(camTarget.x, camTarget.y, camTarget.z + 3.5);
   camera.updateProjectionMatrix();
 }
+
+// ---------- see-through: whatever stands between the camera and your slime fades out ----------
+const ray = new THREE.Raycaster();
+const fading = new Map<THREE.Mesh, { orig: THREE.Material; fade: THREE.Material & { opacity: number }; want: number }>();
+let fadeT = 0;
+const tmpV = new THREE.Vector3();
+function updateOccluders(dt: number) {
+  fadeT -= dt;
+  if (fadeT <= 0 && kit) {
+    fadeT = 0.1;
+    for (const f of fading.values()) f.want = 1;
+    if (mode === 'play' && player.alive && !player.hidden) {
+      const targets = [[0, 0.3, 0], [0, 1.2, 0], [0.8, 0.5, 0], [-0.8, 0.5, 0]];
+      for (const [ox, oy, oz] of targets) {
+        tmpV.set(player.com[0] + ox * player.radius, player.com[1] + oy * player.radius, player.com[2] + oz);
+        const dir = tmpV.clone().sub(camera.position);
+        const far = dir.length() - player.radius * 0.6;
+        ray.set(camera.position, dir.normalize());
+        ray.far = far;
+        for (const h of ray.intersectObject(kit.group, true)) {
+          const m = h.object as THREE.Mesh;
+          if (!m.isMesh || (m as unknown as THREE.InstancedMesh).isInstancedMesh || m.userData.noFade) continue;
+          const b = m.userData.block as { surf: string } | undefined;
+          if (b && (b.surf === 'floor' || b.surf === 'wall')) continue;
+          let f = fading.get(m);
+          if (!f) {
+            const orig = m.material as THREE.Material;
+            if (Array.isArray(orig)) continue;
+            const fade = orig.clone() as THREE.Material & { opacity: number };
+            fade.transparent = true; fade.depthWrite = false;
+            f = { orig, fade, want: 1 };
+            fading.set(m, f);
+            m.material = fade;
+          }
+          f.want = 0.22;
+        }
+      }
+    }
+  }
+  for (const [m, f] of fading) {
+    f.fade.opacity += (f.want - f.fade.opacity) * Math.min(1, dt * 8);
+    if (f.want === 1 && f.fade.opacity > 0.97) { m.material = f.orig; f.fade.dispose(); fading.delete(m); }
+  }
+}
+function clearOccluders() { for (const [m, f] of fading) { m.material = f.orig; f.fade.dispose(); } fading.clear(); }
 
 // ---------- HUD ----------
 const hudEl = document.getElementById('hud')!;
@@ -512,17 +566,23 @@ function frame(now: number) {
   if (steps === 3) acc = 0;
 
   for (const s of slimes) surfaces.get(s)?.update(s, dt, ballsFor(s, extraBalls));
-  for (const p of pellets) {
-    p.mesh.visible = p.alive;
+  for (let i = 0; i < pellets.length; i++) {
+    const p = pellets[i];
     if (p.alive) {
       const s = 1 + 0.12 * Math.sin(clock * 3 + p.phase);
       p.mesh.scale.set(s, 1 / s, s);
       p.mesh.position.y = p.y - 0.03 * (s - 1) * 8;
-    }
+      p.mesh.rotation.y = clock * 0.8 + p.phase;
+    } else p.mesh.scale.setScalar(0);
+    p.mesh.updateMatrix();
+    pelletMesh.setMatrixAt(i, p.mesh.matrix);
   }
+  pelletMesh.instanceMatrix.needsUpdate = true;
   trail.update(slimes, dt);
+  droplets.update(slimes, dt);
   kit.render(dt);
   updateCamera(dt);
+  updateOccluders(dt);
   updateHud(dt);
   renderer.render(scene, camera);
   requestAnimationFrame(frame);

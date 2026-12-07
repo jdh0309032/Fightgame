@@ -42,6 +42,25 @@ export interface Lift { block: Block; mesh: THREE.Object3D; low: number; high: n
 export interface Water { rect: Rect; surf: number; color: number; mesh?: THREE.Mesh; tex?: THREE.CanvasTexture; wave?: { every: number; dur: number; fx: number; fz: number; force: number; text: string; t?: number; on?: number } }
 export interface Spinner { x: number; z: number; r: number; top: number; w: number; mesh: THREE.Object3D }
 
+/** Somewhere a slime can be soaked up / crawl into and hide (sponge, bottle): it leaves when it pushes. */
+export interface HoldSpot {
+  x: number; y: number; z: number;
+  /** How it comes back out, given the direction it wants to leave in. */
+  exit: (dx: number, dz: number, s: Slime) => Exit;
+  /** Seconds the player must push before it lets go; bots leave on their own after a few seconds. */
+  charge?: number;
+  maxT?: number;
+  inDur?: number;
+  text?: string;
+  outText?: string;
+}
+export interface Held { spot: HoldSpot; t: number; charge: number; auto: number; phase: 'in' | 'held'; ox: Float32Array; oy: Float32Array; oz: Float32Array; scale0: number }
+/** Soap bubbles that drift up from `spawns` to `targets`, carrying any small slime they swallow. */
+export interface BubbleField { spawns: [number, number, number][]; targets: [number, number, number][]; every: number; r: number; maxMass: number; max?: number; text: string; t?: number }
+interface Bubble { age: number; x: number; y: number; z: number; vx: number; vy: number; vz: number; r: number; life: number; tx: number; ty: number; tz: number; rider: Slime | null; offs: Float32Array; charge: number; mesh: THREE.Mesh; f: BubbleField; ph: number }
+/** Bots can't see a slime whose centre is in here (foam, tall grass...). */
+export interface HideZone { x: number; z: number; r: number; y0: number; y1: number }
+
 interface Ride {
   phase: 'in' | 'pipe'; t: number; inDur: number; pipeDur: number;
   cx: number; cy: number; cz: number; depth: number;
@@ -59,6 +78,16 @@ export class Kit {
   updates: ((dt: number, live: Slime[], all: Slime[]) => void)[] = [];
   renders: ((dt: number) => void)[] = [];
   cool = new Map<Slime, number>();
+  held = new Map<Slime, Held>();
+  bubbleFields: BubbleField[] = [];
+  bubbles: Bubble[] = [];
+  hideZones: HideZone[] = [];
+  private bubbleMat = new THREE.MeshPhysicalMaterial({
+    color: 0xffffff, roughness: 0, metalness: 0, transmission: 1, thickness: 0.05, ior: 1.1,
+    iridescence: 1, iridescenceIOR: 1.35, iridescenceThicknessRange: [150, 700], transparent: true, opacity: 0.6, depthWrite: false,
+    clearcoat: 1, clearcoatRoughness: 0,
+  });
+  private bubbleGeo = new THREE.SphereGeometry(1, 28, 20);
   private bounceCool = new Map<Slime, number>();
   private hurtCool = new Map<Slime, number>();
   private climbCool = new Map<Slime, number>();
@@ -99,6 +128,9 @@ export class Kit {
       }
     });
     for (const s of this.rides.keys()) { s.transitT = 0; s.hidden = false; }
+    for (const s of this.held.keys()) { s.transitT = 0; s.hidden = false; }
+    for (const b of this.bubbles) if (b.rider) b.rider.transitT = 0;
+    this.bubbleMat.dispose(); this.bubbleGeo.dispose();
   }
 
   // ------------------------------------------------------------ drawing helpers
@@ -194,6 +226,125 @@ export class Kit {
     this.waters.push(w);
   }
 
+  bubbleField(f: BubbleField) { f.t = f.every * 0.3; this.bubbleFields.push(f); }
+  hide(z: HideZone) { this.hideZones.push(z); }
+
+  /** Soak a slime up into a hiding spot. */
+  hold(s: Slime, spot: HoldSpot) {
+    if (this.held.has(s) || this.rides.has(s)) return;
+    const ox = new Float32Array(N), oy = new Float32Array(N), oz = new Float32Array(N);
+    for (let i = 0; i < N; i++) { ox[i] = s.x[i * 3]; oy[i] = s.x[i * 3 + 1]; oz[i] = s.x[i * 3 + 2]; }
+    this.held.set(s, { spot, t: 0, charge: 0, auto: 2 + Math.random() * 4, phase: 'in', ox, oy, oz, scale0: s.scale });
+    s.transitT = 999; s.inS = 0;
+    if (spot.text) this.events.push({ text: spot.text, who: s });
+  }
+  /** Who is in this spot right now (for drawing eyes poking out etc.). */
+  heldAt(spot: HoldSpot) { const r: [Slime, Held][] = []; for (const e of this.held) if (e[1].spot === spot && e[1].phase === 'held') r.push(e); return r; }
+
+  private updateHolds(dt: number) {
+    for (const [s, h] of this.held) {
+      if (!s.alive) { this.held.delete(s); s.transitT = 0; s.hidden = false; continue; }
+      h.t += dt;
+      s.transitT = 999; s.conceal = true;
+      const sp = h.spot;
+      if (h.phase === 'in') {
+        const u = Math.min(1, h.t / (sp.inDur ?? 0.4)), e = u * u;
+        for (let i = 0; i < N; i++) {
+          const o = i * 3;
+          s.x[o] = h.ox[i] + (sp.x - h.ox[i]) * e;
+          s.x[o + 1] = h.oy[i] + (sp.y - h.oy[i]) * e;
+          s.x[o + 2] = h.oz[i] + (sp.z - h.oz[i]) * e;
+        }
+        s.scale = h.scale0 * (1 - 0.7 * e);
+        s.computeCOM();
+        if (u >= 1) { h.phase = 'held'; h.t = 0; s.hidden = true; }
+        continue;
+      }
+      s.com[0] = sp.x; s.com[1] = sp.y; s.com[2] = sp.z;
+      const me = s.isPlayer && !s.remote;
+      if (me) { if (s.inS > 0.3 && h.t > 0.35) h.charge += dt; else h.charge = Math.max(0, h.charge - dt * 2); }
+      else h.charge = Math.min(1, h.t / h.auto) * (sp.charge ?? 0.4);
+      const go = me ? h.charge >= (sp.charge ?? 0.4) : h.t >= h.auto;
+      if (!go && h.t < (sp.maxT ?? 12)) continue;
+      let dx = me ? s.inX : Math.random() * 2 - 1, dz = me ? s.inZ : Math.random() * 2 - 1;
+      const l = Math.hypot(dx, dz);
+      if (l < 1e-3) { dx = s.dirX; dz = s.dirZ; } else { dx /= l; dz /= l; }
+      this.held.delete(s);
+      s.scale = h.scale0;
+      this.emerge(s, sp.exit(dx, dz, s));
+      if (sp.outText) this.events.push({ text: sp.outText, who: s });
+    }
+  }
+
+  private updateBubbles(dt: number, live: Slime[]) {
+    for (const f of this.bubbleFields) {
+      f.t! -= dt;
+      if (f.t! > 0) continue;
+      f.t = f.every * (0.7 + Math.random() * 0.6);
+      if (this.bubbles.filter((b) => b.f === f).length >= (f.max ?? 6)) continue;
+      const [x, y, z] = f.spawns[Math.random() * f.spawns.length | 0];
+      const [tx, ty, tz] = f.targets[Math.random() * f.targets.length | 0];
+      const mesh = new THREE.Mesh(this.bubbleGeo, this.bubbleMat);
+      mesh.renderOrder = 3;
+      this.group.add(mesh);
+      const dl = Math.hypot(tx - x, tz - z) || 1;
+      this.bubbles.push({ age: 0, x, y, z, vx: (tx - x) / dl * 1.6, vy: 0.1, vz: (tz - z) / dl * 1.6, r: f.r * (0.85 + Math.random() * 0.3), life: 10, tx, ty, tz, rider: null, offs: new Float32Array(N * 3), charge: 0, mesh, f, ph: Math.random() * 6.28 });
+    }
+    for (let k = this.bubbles.length - 1; k >= 0; k--) {
+      const b = this.bubbles[k];
+      b.life -= dt; b.age += dt;
+      // drift out low for a moment (so slimes on the floor can be caught), rise, then glide over, then glide over to the target and settle onto it
+      const dx = b.tx - b.x, dz = b.tz - b.z, dh = Math.hypot(dx, dz) || 1;
+      const up = b.age < 1.6 && !b.rider ? 0.15 : b.y < b.ty + 1.5 && dh > 2 ? (b.rider ? 2.6 : 1.8) : (b.ty + b.r * 0.4 - b.y) * 1.2;
+      const hs = b.age < 1.6 && !b.rider ? 1.6 : b.y > b.ty - 2 ? Math.min(b.rider ? 4.2 : 2.6, dh * 0.9) : 0.5;
+      const wob = Math.sin(this.time * 1.7 + b.ph) * 0.6;
+      b.vx += (dx / dh * hs + wob * dz / dh - b.vx) * Math.min(1, dt * 1.5);
+      b.vz += (dz / dh * hs - wob * dx / dh - b.vz) * Math.min(1, dt * 1.5);
+      b.vy += (up - b.vy) * Math.min(1, dt * 2);
+      b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt;
+      const arrived = dh < 0.9 && Math.abs(b.y - b.ty - b.r * 0.4) < 0.8;
+      if (!b.rider) {
+        for (const s of live) {
+          if (s.targetMass > b.f.maxMass || this.cool.has(s) || this.held.has(s)) continue;
+          if (Math.hypot(s.com[0] - b.x, s.com[1] - b.y, s.com[2] - b.z) > b.r + s.radius * 0.3) continue;
+          b.rider = s; s.transitT = 999; s.inS = 0;
+          let md = 1e-3;
+          for (let i = 0; i < N; i++) md = Math.max(md, Math.hypot(s.x[i * 3] - s.com[0], s.x[i * 3 + 1] - s.com[1], s.x[i * 3 + 2] - s.com[2]));
+          const kk = Math.min(1, b.r * 0.55 / md);
+          for (let i = 0; i < N * 3; i++) b.offs[i] = (s.x[i] - s.com[i % 3]) * kk;
+          b.life = Math.max(b.life, 6 + Math.hypot(b.tx - b.x, b.tz - b.z) / 3.2);
+          this.events.push({ text: b.f.text, who: s });
+          break;
+        }
+      }
+      const r = b.rider;
+      let pop = arrived || b.life <= 0;
+      if (r) {
+        if (!r.alive) { b.rider = null; r.transitT = 0; }
+        else {
+          const w = Math.sin(this.time * 6 + b.ph) * 0.08;
+          for (let i = 0; i < N; i++) {
+            const o = i * 3;
+            r.x[o] = b.x + b.offs[o] * (1 + w); r.x[o + 1] = b.y - b.r * 0.12 + b.offs[o + 1] * (1 - w); r.x[o + 2] = b.z + b.offs[o + 2] * (1 + w);
+            r.v[o] = r.v[o + 1] = r.v[o + 2] = 0;
+          }
+          r.computeCOM();
+          r.conceal = false;
+          if (r.isPlayer && !r.remote) { if (r.inS > 0.5) b.charge += dt; else b.charge = 0; if (b.charge > 0.4) pop = true; }
+        }
+      }
+      if (!pop) continue;
+      this.burst(b.x, b.y, b.z, 14, 3, 2, 0.1, 6);
+      if (b.rider) {
+        const s = b.rider;
+        this.emerge(s, exitAt(b.x, b.z, b.y - b.r * 0.3, 0, 0.5, 0));
+        this.cool.set(s, 1.5);
+      }
+      this.group.remove(b.mesh);
+      this.bubbles.splice(k, 1);
+    }
+  }
+
   private setLift(l: Lift, y: number) {
     l.y = y;
     l.block.cy = y - l.block.hy;
@@ -277,7 +428,13 @@ export class Kit {
   update(dt: number, slimes: Slime[], own: (s: Slime) => boolean) {
     this.time += dt;
     this.updateRides(dt);
+    this.updateHolds(dt);
     const live = slimes.filter((s) => s.alive && s.transitT <= 0 && own(s));
+    for (const s of live) {
+      s.conceal = false;
+      for (const z of this.hideZones) if (Math.hypot(s.com[0] - z.x, s.com[2] - z.z) < z.r && s.com[1] > z.y0 && s.com[1] < z.y1) { s.conceal = true; break; }
+    }
+    this.updateBubbles(dt, live);
     for (const m of [this.cool, this.bounceCool, this.hurtCool, this.climbCool]) for (const [s, t] of m) { if (t <= dt) m.delete(s); else m.set(s, t - dt); }
 
     // lifts first, so slimes ride them this step
@@ -543,6 +700,11 @@ export class Kit {
       r.mesh.rotation.y = r.a!;
       if (r.roll) r.roll.rotation.x += dt * r.speed / Math.max(0.5, r.r);
       if (r.spin) r.spin.rotation.y += dt * 14;
+    }
+    for (const b of this.bubbles) {
+      const w = 1 + Math.sin(this.time * 4 + b.ph) * 0.04;
+      b.mesh.position.set(b.x, b.y, b.z);
+      b.mesh.scale.set(b.r * w, b.r / w, b.r * w);
     }
     for (const f of this.renders) f(dt);
 

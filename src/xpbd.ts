@@ -1,7 +1,7 @@
 import { collideSphere, groundBelow, ROOM, type Contact } from './arena';
 
 /** Player-tweakable feel (0..1). */
-export const tune = { viscosity: 0.4, gather: 0.45, edgeHold: 0.5 };
+export const tune = { viscosity: 0.22, gather: 0.36, edgeHold: 0.5 };
 
 export const N = 16;
 export const BASE_MASS = 1;
@@ -16,7 +16,7 @@ const TURN_RATE = 2.4;          // rad/s, max heading change
 const OVERHANG_CUTOFF = 0.45;
 const YIELD = 0.1;              // strain before rest length starts to creep
 // rest shape is a low, wide goo dome, not a droplet
-const SHAPE_W = 0.82, SHAPE_H = 0.28;
+const SHAPE_W = 0.92, SHAPE_H = 0.24;
 
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 const smooth = (e0: number, e1: number, x: number) => {
@@ -71,6 +71,8 @@ export class Slime {
   swim = 0;
   /** Not drawn (inside a pipe). */
   hidden = false;
+  /** Hidden in plain sight (foam, inside a sponge or a bottle): bots don't see it. Set by the map each step. */
+  conceal = false;
   id = '';
   /** Driven by another client's broadcast; we only render it and collide against it. */
   remote = false;
@@ -114,7 +116,7 @@ export class Slime {
       const d = Math.hypot(this.x[a] - this.x[b], this.x[a + 1] - this.x[b + 1], this.x[a + 2] - this.x[b + 2]);
       this.rest[k] = this.orig[k] = d;
     }
-    this.alive = true; this.hidden = false; this.transitT = 0; this.launchT = 0; this.swim = 0; this.released = false; this.overhang = false; this.descendT = 0; this.hurtT = 0.8;
+    this.alive = true; this.hidden = false; this.conceal = false; this.transitT = 0; this.launchT = 0; this.swim = 0; this.released = false; this.overhang = false; this.descendT = 0; this.hurtT = 0.8;
     this.computeCOM();
   }
 

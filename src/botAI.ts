@@ -29,7 +29,7 @@ export class Bot {
   private decide(all: Slime[], pellets: Pellet[]) {
     const me = this.slime;
     const [mx, my, mz] = me.com;
-    const others = all.filter((s) => s !== me && s.alive);
+    const others = all.filter((s) => s !== me && s.alive && !s.hidden && !s.conceal && s.transitT <= 0);
     let gx = 0, gz = 0, str = 0.8;
 
     const nearestPellet = (filter?: (p: Pellet) => boolean): Pellet | null => {
