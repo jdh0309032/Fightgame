@@ -1,81 +1,45 @@
-# 스탯체인저 (StatChanger)
+# Slime Survival (prototype)
 
-> "내가 배분한 스탯이 곧 캐릭터의 체형이자 전투 스타일이다."
+Three.js + TypeScript (Vite) mobile 3D slime survival test. A 75-second round, you + 3 AI.
 
-100pt 스탯을 5개 능력치에 나눠 배분하면 3D 캐릭터의 체형·질감·이펙트와 전투 성능, 해금 특수기가 함께 바뀌는 **웹 3D 1:1 격투 게임**입니다.
-
-## 실행
-
-```bash
+```
 npm install
-npm start          # http://localhost:8080
+npm run dev      # --host is on, so you can open it from a phone on the same network
 ```
 
-- `PORT` 환경변수로 포트를 바꿀 수 있습니다.
-- 서버(`server/server.js`)는 정적 파일과 Three.js(`/vendor/three/`)를 서빙하고, 온라인 매칭용 WebSocket(`/ws`)을 제공합니다.
-- 테스트: `npm test` (전투 시뮬레이션·락스텝 동기화·매칭 서버)
+- Controls: touch anywhere and drag to move that way (longer drag = stronger). With a mouse, drag the same way. R restarts.
+- Tuning: in the ☰ menu at top-left, adjust 점성 (viscosity), 모이는 힘 (gather), and 모서리 버팀 (edge hold).
 
-## 게임 모드
-
-| 모드 | 설명 |
+| File | Role |
 |---|---|
-| 온라인 1v1 | 레이팅 기반 **퀵 매칭**, 5자리 코드로 친구를 부르는 **커스텀 룸** |
-| 로컬 1v1 | 한 키보드로 2인 대전. 1P → 2P 순서로 스탯을 정하고 시작 |
-| AI 봇 대전 | Normal / Hard / Nightmare. 봇 스탯은 "자동 카운터"(내 주력 스탯의 상성) 등 선택 |
+| `src/xpbd.ts` | 16-node cluster PBD: plastic rest lengths, surface tension, shear thinning, wet friction, overhang/hanging-load/release at edges |
+| `src/metaballSurface.ts` | Marching cubes over each slime's bounding box, wet transmissive material, eyes |
+| `src/combatRules.ts` | Pounce → head-on → bite side/back → graze, checked once per pair in that order |
+| `src/botAI.ts` | Biter, pouncer, collector bots; imperfect ledge caution |
+| `src/arena.ts` | Plateau → 3 steps → slope → lower floor (open sides and end) + narrow bypass; collision and ground queries |
+| `src/main.ts` | Round loop (fixed 1/60 s, 4 substeps), touch input, camera, HUD |
 
-3판 2선승제, 라운드당 99초. 시간이 끝나면 남은 체력 비율이 높은 쪽이 이깁니다.
+## 멀티플레이
+claude.ai 아티팩트의 `room` 기능(presence)으로 동기화합니다. 각자 자기 슬라임을 시뮬레이션해서 보내고, 다른 사람 슬라임은 받아서 그리기·충돌만 합니다. 봇은 가장 먼저 들어온 사람이 돌립니다. 먹힘 판정은 먹힌 쪽이 내리고, 먹은 쪽에 결과를 보냅니다. 먹이 위치는 (번호, 세대) 시드로 모두 같게 정해집니다. room이 없으면(로컬 `npm run dev`) 혼자 하기로 동작합니다.
 
-## 조작
-
-| 구분 | 싱글/온라인 | 로컬 1P | 로컬 2P |
-|---|---|---|---|
-| 이동/점프/하단가드 | W A S D | W A S D | ← → ↑ ↓ |
-| 대시/백대시 | Shift+A/D 또는 연타 | A/D 연타 | ←/→ 연타 |
-| 펀치/킥/잡기 | J K L | F G H | Numpad 1 2 3 (I O P) |
-| 특수기 | U I O | R T Y | Numpad 4 5 6 (K L ;) |
-
-- 모바일/태블릿: 왼쪽 가상 스틱(8방향, 빠른 스와이프로 대시), 오른쪽 P/K/G 버튼과 쿨타임이 표시되는 스킬 버튼
-- 로컬 2P 키는 환경설정에서 바꿀 수 있습니다 (텐키리스 대체키는 항상 동작)
-- `Esc`: 일시정지 (온라인은 기권 확인)
-
-### 가드 규칙
-- **서서 가드**(상대 반대 방향 입력): 상단·중단 방어
-- **앉아 가드**(아래 입력): 하단·중단 방어
-- 선 펀치는 상단 공격이라 앉은 상대에게 빗나갑니다. 앉아 킥은 하단, 점프 공격은 중단(앉아 가드로 막을 수 없음)입니다.
-- 잡기는 가드할 수 없고, 잡힌 직후 잡기 버튼을 누르면 풀립니다.
-- 공격이 맞으면 펀치 → 킥 → 스킬로 캔슬해서 콤보를 이을 수 있습니다.
-
-## 스탯 시스템
-
-| 스탯 | 전투 | 외형 |
-|---|---|---|
-| 상체 | 펀치/잡기 데미지, 상체 판정 확대 | 어깨·가슴·팔 확대 |
-| 하체 | 킥 데미지, 점프력, 밀림 저항 | 허벅지·종아리 굵기 |
-| 민첩 | 이동/대시 속도, 선/후경직 단축 | 슬림 체형, 이동 잔상·네온 |
-| 방어 | 받는 데미지·가드 경직 감소 | 메탈/암석 피부, 판금 장갑 |
-| 공격 | 전체 데미지 배율, 특수기 파워 | 주먹·발 발광 오라, 눈빛 |
-
-한 스탯에 **35pt 이상** 넣으면 그 스탯의 특수기가 해금됩니다.
-암쇄권(가드 파괴) · 지진파 킥(하단 충격파) · 순보(상대 뒤로 통과) · 철벽 카운터(슈퍼아머 반격) · 에너지 파동(투사체)
-
-## 구조
-
+## 같은 와이파이에서 같이 하기 (로그인 불필요)
+컴퓨터 한 대(Node 18+)에서:
 ```
-public/
-  index.html, css/style.css
-  js/core/stats.js    스탯 → 전투 수치, 스킬 해금 (서버와 공유)
-  js/core/sim.js      결정론적 60fps 전투 시뮬레이션 (난수 없음)
-  js/core/ai.js       스마트 봇 (상대 스탯 분석, 반응 지연, 후경직 캐치, 히트 확인 콤보)
-  js/character.js     스탯 연동 절차적 3D 캐릭터
-  js/renderer.js      스테이지 · 카메라 · 이펙트 · 블룸 / 커스텀 프리뷰
-  js/battle.js        대전 루프 + HUD
-  js/input.js         키보드 / 가상 터치패드
-  js/net.js           WebSocket 클라이언트 + 지연 기반 락스텝
-  js/storage.js       LocalStorage (닉네임, 프리셋 3개, 전적, 설정)
-  js/main.js          화면 흐름
-server/server.js      정적 서버 + 매칭 + 입력 중계
-test/                 node:test 테스트
+npm install
+npm run lan
 ```
+터미널에 뜨는 `http://192.168.x.x:8080` 주소를 같은 와이파이의 폰·PC 브라우저로 열면 같은 월드에 들어옵니다. 포트는 `PORT=9000 npm run lan`처럼 바꿀 수 있습니다. 서버(`server/lan.mjs`)는 게임 파일을 보내 주고 각자의 상태를 중계만 합니다. 서버를 켠 컴퓨터가 꺼지면 멀티도 끊깁니다.
 
-온라인 대전은 두 클라이언트가 같은 시뮬레이션을 입력만 주고받으며 돌리는 **입력 지연 락스텝** 방식입니다(4프레임 지연).
-60프레임마다 체크섬을 교환해 동기화가 어긋나는지 확인합니다.
+## 로비
+시작하면 로비가 뜹니다. 이름, 맵(3종), 스킨(11종, 모두 무료)을 고르고 **시작**. 같은 맵을 고른 사람끼리만 만납니다. 게임 중 ☰ 메뉴의 **로비**로 돌아갈 수 있습니다.
+
+## 맵
+- **🚽 화장실·욕실**: 스펀지(쏙 흡수돼 숨음 → 밀면 짜져서 발사), 누운 콜라병(들어가 숨음 → 밀어서 흔들면 펑 발사, 큰 슬라임은 못 들어감), 물 채운 욕조(헤엄·거품 속에 숨기·고무 오리), 비눗방울(욕조 거품·버블머신에서 나와 작은 슬라임을 세면대·선반 위로 태워감), 변기 물 내림 → 바닥 배수구 분수, 샤워 물줄기 → 배수구 → 세면대 → 세면대 밑 배관, 샴푸 미끄럼길, 끈적한 콜라 웅덩이, 치약 디스펜서(먹이).
+- **🍳 식당 주방**: 가스레인지 화구(닿으면 줄어듦), 서빙 리프트, 컨베이어 경사로, 회전 쟁반, 푸딩 트램펄린, 싱크 배수구 ↔ 바닥 배수구, 쌀 포대 디스펜서, 선풍기 바람, 굴러다니는 오렌지.
+- **🏊 수영장**: 물에 뜨고 헤엄치기, 주기적인 파도, 미끄럼틀 타워, 다이빙대, 바닥 분수, 아이스크림 카트(먹이), 튜브·비치볼, 스키머 배수구 → 타워 꼭대기.
+
+## 숨기
+스펀지·콜라병 속, 욕조 거품 안에 있으면 봇이 찾지 못합니다. 앞을 가리는 가구는 반투명해집니다.
+
+## 스킨
+클리어 젤리, 글리터, 버터, 클라우드, 아발란체, 홀로그램, 플로암, 피시볼, 스프링클, 계란(노른자), 민트초코, 버블티, 꿀, 우주, 용암, 야광, 황금.

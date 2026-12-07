@@ -1,19 +1,21 @@
 {
-  "name": "statchanger",
-  "version": "1.0.0",
-  "description": "StatChanger - 100pt custom stat 1v1 web 3D fighting game",
+  "name": "slime-survival",
   "private": true,
+  "version": "0.1.0",
   "type": "module",
-  "main": "server/server.js",
   "scripts": {
-    "start": "node server/server.js",
-    "test": "node --test test/*.test.js"
-  },
-  "engines": {
-    "node": ">=18"
+    "dev": "vite --host",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host",
+    "lan": "npm run build && node server/lan.mjs"
   },
   "dependencies": {
-    "three": "0.170.0",
-    "ws": "8.18.0"
+    "three": "^0.187.0",
+    "ws": "^8.23.1"
+  },
+  "devDependencies": {
+    "@types/three": "^0.187.0",
+    "typescript": "^5.9.3",
+    "vite": "^7.3.1"
   }
 }
