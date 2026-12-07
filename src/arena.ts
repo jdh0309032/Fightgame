@@ -37,7 +37,7 @@ export const PROPS: PropPlace[] = [];
 const prop = (name: ModelName, x: number, y: number, z: number, s: number, ry = 0) => PROPS.push({ name, x, y, z, s, ry });
 
 /** Thin tilted slab whose top surface goes from (z0, y0) to (z1, y1). */
-function ramp(x0: number, x1: number, z0: number, y0: number, z1: number, y1: number, surf: Surface, thick = 0.6) {
+export function ramp(x0: number, x1: number, z0: number, y0: number, z1: number, y1: number, surf: Surface, thick = 0.6) {
   const dz = z1 - z0, dy = y0 - y1;
   const a = Math.atan2(dy, dz);
   const ca = Math.cos(a), sa = Math.sin(a);
@@ -51,35 +51,53 @@ function ramp(x0: number, x1: number, z0: number, y0: number, z1: number, y1: nu
 // y up; the camera sits at -z looking toward +z. Slimes are tiny: a toilet is a building.
 
 /** Inner room bounds (hard limit for every node). */
-/** Real proportions: 1 m = 10 units. A 6 x 7.6 m bathroom with a 2.6 m ceiling. */
-export const ROOM = { x: 30, z: 38, y: 26 };
+/**
+ * A 6 x 7.6 m bathroom (1 m = 10 units) laid out as a play map: the fixtures keep their real build,
+ * the loose things on the floor are oversized toys to climb, dodge and use.
+ */
+export const ROOM = { x: 30, z: 38, y: 30 };
 export const WALL_H = 24;
+/** Highest step a slime of any size can climb (measured): stairs use this rise. */
+const STEP = 0.5;
 
 /** Gimmick anchors, shared with gimmicks.ts. Rects are [x0, x1, z0, z1]. */
 export const TOILET = {
   center: [-14, 32.2] as const, outer: [-15.9, -12.1, 29, 35.5] as const, bowl: [-15.3, -12.7, 29.8, 34.6] as const,
   waterY: 2.4, rimY: 4, tankTop: 8, pedal: [-10.4, -8.6, 34.2, 36.4] as const,
 };
+/** Kids' potty-training ladder in front of the bowl: 8 treads of STEP up to the rim. */
+export const LADDER = { x0: -16.3, x1: -11.7, z1: TOILET.outer[2], tread: 1.1, n: 8 };
 export const SINK = { basin: [13.5, 18.5, 33.2, 36.8] as const, floorY: 6.9, topY: 8.5, underY: 4, drain: [16, 35] as const, outlet: [16, 32.2] as const };
 export const VANITY = [8, 24, 32.5, 38] as const;
-export const TUB = { outer: [8, 25, -38, -30.5] as const, inner: [9, 24, -37, -31.5] as const, floorY: 1, rimY: 5.5 };
+/** Fat bath sponge on the floor in front of the vanity: a trampoline up to the counter. */
+export const SPONGE = { rect: [9.5, 16.5, 27.6, 31.8] as const, top: 0.5 };
+/** Drop-in tub in a raised marble deck, with marble steps up to the deck. */
+export const TUB = { deck: [6, 27, -38, -28.5] as const, inner: [9, 24, -37, -31.5] as const, floorY: 0.8, rimY: 3.3, drain: [10.4, -34.25] as const, faucet: [23.2, -34.25] as const };
+export const TUB_STEPS = { x0: 12.5, x1: 19.5, z1: TUB.deck[3], tread: 1.6, n: 6 };
 export const SHOWER = { area: [-30, -18, -38, -26] as const, drain: [-24, -32] as const, head: [-29.4, -34] as const, glassH: 20 };
 export const FLOOR_DRAIN = SHOWER.drain;
-export const DRYER = { at: [28.1, -4] as const, zone: [-2, 26.7, -6.2, -1.8] as const, dir: -1 };
+/** Plain floor drains: part of the pipe network. */
+export const DRAINS = { mid: [2, -6] as const, side: [19, 11] as const };
+export const DRYER = { at: [27.6, -4] as const, zone: [-4, 26, -6.6, -1.4] as const, dir: -1 };
 export const DOOR = { z: -3.5, w: 9, h: 21 };
-export const TP_ROLL = { x0: -1, x1: 0, z: 19, r: 0.6 };
-export const TRASH = { x: -26.5, z: -14, r: 1.3, h: 3.2 };
+export const TP_ROLL = { x0: -4.2, x1: 0.2, z: 21, r: 2 };
+export const TRASH = { x: -26, z: -14, r: 2.4, h: 6 };
 export const PUMP = { x: 22.4, z: 36.7, r: 0.4, h: 1.9 };   // soap pump on the vanity (h above the counter)
 export const CUP = { x: 9.8, z: 36.9, r: 0.4, h: 1.1 };
+export const SCALE = { rect: [-4, 3, 5, 12] as const, top: 0.45 };
+export const TOOTHPASTE = { rect: [-13, -5, 13, 15.6] as const, top: 1.2, nozzle: [-4.2, 14.3] as const };
+/** Where the robot vacuum is allowed to roam. */
+export const VACUUM = { area: [-18, 22, -14, 22] as const, r: 3.2, h: 1 };
 
 // floor accents first: on ties the first block wins the floor contact
 box(...SHOWER.area, 0.02, 'wet', -0.5);               // shower floor: slick
-box(-1.7, 4.3, -2, 2, 0.02, 'wet', -0.5);            // puddles
-box(12.5, 17.5, 10.9, 13.9, 0.02, 'wet', -0.5);
-box(12.5, 20.5, -15.5, -10.5, 0.08, 'mat', -0.5);    // bath mat in front of the tub: grippy
-box(-7, -6, -6, -3.2, 0.3, 'towel', -0.5);           // slippers (28 cm)
-box(-5.4, -4.4, -6.4, -3.6, 0.3, 'towel', -0.5);
-box(-3, 0, 6, 9, 0.35, 'scale', -0.5);               // bathroom scale (30 cm)
+box(-1.7, 4.3, 0, 4, 0.02, 'wet', -0.5);             // puddles
+box(4, 9, -14, -10, 0.02, 'wet', -0.5);
+box(12, 20, -18.4, -13.4, 0.08, 'mat', -0.5);            // bath mat at the foot of the tub steps
+box(-10.5, -7.9, -8, -2, 0.5, 'towel', -0.5);        // a pair of (giant) slippers
+box(-6.9, -4.3, -8.6, -2.6, 0.5, 'towel', -0.5);
+box(...SCALE.rect, SCALE.top, 'scale', -0.5);         // bathroom scale: shows your weight
+box(...SPONGE.rect, SPONGE.top, 'mat', -0.5); hide();
 box(-ROOM.x, ROOM.x, -ROOM.z, ROOM.z, 0, 'tile');
 
 // toilet (38 x 70 cm, rim at 40 cm): tank against the back wall, hollow bowl with a water floor
@@ -92,7 +110,10 @@ box(-ROOM.x, ROOM.x, -ROOM.z, ROOM.z, 0, 'tile');
   box(bx0, bx1, bz1, oz1, r, 'solid');
   box(bx0, bx1, bz0, bz1, TOILET.waterY, 'solid');
 }
-ramp(-15.4, -12.6, 18.5, 0, TOILET.outer[2], TOILET.rimY, 'wood', 0.8); // a sloped wooden step board up to the rim
+for (let k = 1; k <= LADDER.n; k++) {                 // ladder treads (drawn in gimmicks.ts)
+  const z1 = LADDER.z1 - (LADDER.n - k) * LADDER.tread;
+  box(LADDER.x0, LADDER.x1, z1 - LADDER.tread, z1, k * STEP, 'wood', -0.5); hide();
+}
 box(-19.2, -17.8, 35.6, 37, 3.8, 'solid');           // toilet brush holder
 
 // floating vanity (1.6 m, counter at 85 cm) with an undermount basin; slimes can pass underneath
@@ -104,49 +125,52 @@ box(-19.2, -17.8, 35.6, 37, 3.8, 'solid');           // toilet brush holder
   box(sx0, sx1, sz1, vz1, t, 'marble', u); hide();
   box(sx0, sx1, sz0, sz1, SINK.floorY, 'porcelain', u); hide();
 }
-ramp(9, 11.6, 12, 0, VANITY[2], SINK.topY, 'towel', 1.2); // a long bath towel trailing to the floor
 box(PUMP.x - PUMP.r, PUMP.x + PUMP.r, PUMP.z - PUMP.r, PUMP.z + PUMP.r, SINK.topY + PUMP.h, 'solid', 7);
 box(CUP.x - CUP.r, CUP.x + CUP.r, CUP.z - CUP.r, CUP.z + CUP.r, SINK.topY + CUP.h, 'solid', 7);
 
-// bathtub (1.7 x 0.75 m, 55 cm tall) along the near wall, soapy inside; a towel hangs over its rim
+// tub sunk into a marble deck; marble steps lead up to the deck
 {
-  const [ox0, ox1, oz0, oz1] = TUB.outer, [ix0, ix1, iz0, iz1] = TUB.inner, r = TUB.rimY;
-  box(ox0, ix0, oz0, oz1, r, 'porcelain'); hide();
-  box(ix1, ox1, oz0, oz1, r, 'porcelain'); hide();
-  box(ix0, ix1, oz0, iz0, r, 'porcelain'); hide();
-  box(ix0, ix1, iz1, oz1, r, 'porcelain'); hide();
+  const [dx0, dx1, dz0, dz1] = TUB.deck, [ix0, ix1, iz0, iz1] = TUB.inner, r = TUB.rimY;
+  box(dx0, ix0, dz0, dz1, r, 'marble'); hide();
+  box(ix1, dx1, dz0, dz1, r, 'marble'); hide();
+  box(ix0, ix1, dz0, iz0, r, 'marble'); hide();
+  box(ix0, ix1, iz1, dz1, r, 'marble'); hide();
   box(ix0, ix1, iz0, iz1, TUB.floorY, 'soap');
-  ramp(14, 17, oz1, r, oz1 + 14, 0, 'towel', 1.2);
+  for (let k = 1; k <= TUB_STEPS.n; k++) {
+    const z0 = TUB_STEPS.z1 + (TUB_STEPS.n - k) * TUB_STEPS.tread;
+    box(TUB_STEPS.x0, TUB_STEPS.x1, z0, z0 + TUB_STEPS.tread, Math.min(r, k * 0.55), 'marble', -0.5); hide();
+  }
 }
 
 // walk-in shower (1.2 x 1.2 m): glass on the two open sides, with a door gap
 box(-18.15, -17.85, -38, -30, SHOWER.glassH, 'glass', -0.5);
 box(-30, -22, -26.15, -25.85, SHOWER.glassH, 'glass', -0.5);
 
-// clutter
-box(0.5, 1.4, -22, -21.4, 0.3, 'soap', -0.5);         // a dropped bar of soap
+// oversized clutter
+box(-1, 4, -22.5, -19.5, 1.0, 'soap', -0.5);          // a bar of soap: slippery
 box(TP_ROLL.x0, TP_ROLL.x1, TP_ROLL.z - TP_ROLL.r, TP_ROLL.z + TP_ROLL.r, TP_ROLL.r * 2, 'solid', -0.5); // toilet roll on its side
 box(TRASH.x - TRASH.r, TRASH.x + TRASH.r, TRASH.z - TRASH.r, TRASH.z + TRASH.r, TRASH.h, 'solid', -0.5);
-box(DRYER.at[0] - 1.3, DRYER.at[0] + 1.3, DRYER.at[1] - 0.5, DRYER.at[1] + 0.5, 0.9, 'solid', -0.5); // hair dryer (drawn in gimmicks.ts)
+box(DRYER.at[0] - 2.4, DRYER.at[0] + 2.4, DRYER.at[1] - 1, DRYER.at[1] + 1, 1.8, 'solid', -0.5); // hair dryer (drawn in gimmicks.ts)
+box(...TOOTHPASTE.rect, TOOTHPASTE.top, 'solid', -0.5); // a toothpaste tube: squeeze it
 
-// furniture and decor (Poly Haven models, at their real size)
+// furniture and decor (Poly Haven models)
 prop('mirror', 16, 9.6, 37.85, 13, Math.PI);
 prop('shelf', -1, 0, 35.5, 10, Math.PI);
 box(-6.7, 4.7, 33.1, ROOM.z, 18.8, 'solid', -0.5);
 prop('sideboard', -27.4, 0, 17.2, 10, Math.PI / 2);
 box(-ROOM.x, -24.8, 5, 29.4, 6.8, 'solid', -0.5);
-prop('brassVase', -27.4, 6.8, 8, 10);
-box(-28.6, -26.2, 6.8, 9.2, 13.7, 'solid', 6);
-prop('ceramicVase', -27.4, 6.8, 26, 10);
-box(-28.4, -26.4, 25, 27, 10.8, 'solid', 6);
-prop('plant1', -26.5, 0, 34.4, 10);
-box(-28.6, -24.4, 32.3, 36.5, 4, 'solid', -0.5);
-prop('plant2', 26.4, 0, -14, 8);
-box(24, 28.8, -16.4, -11.6, 3.4, 'solid', -0.5);
-prop('plunger', -21, 0, 34, 10, 0.4);
-box(-21.9, -20.1, 33.1, 34.9, 1.2, 'solid', -0.5);
-prop('basket', 27.4, 0, 6, 10, Math.PI / 2);
-box(25.8, 29, 4.2, 7.8, 2.2, 'wicker', -0.5); hide();
+prop('brassVase', -27.4, 6.8, 9, 13);
+box(-28.9, -25.9, 7.5, 10.5, 15.8, 'solid', 6);
+prop('ceramicVase', -27.4, 6.8, 25.5, 13);
+box(-28.7, -26.1, 24.2, 26.8, 12, 'solid', 6);
+prop('plant1', -26.2, 0, 33.8, 12);
+box(-28.8, -23.6, 31.2, 36.4, 4.6, 'solid', -0.5);
+prop('plant2', 25.6, 0, -14.5, 11);
+box(22.4, 28.8, -17.7, -11.3, 4.6, 'solid', -0.5);
+prop('plunger', -21.5, 0, 33.6, 16, 0.4);
+box(-22.9, -20.1, 32.2, 35, 1.6, 'solid', -0.5);
+prop('basket', 25.8, 0, 6, 18, Math.PI / 2);
+box(23.2, 28.6, 3, 9, 4, 'wicker', -0.5); hide();
 
 // walls (the camera-side one is a low skirting so it doesn't hide the floor)
 box(-ROOM.x - 0.6, -ROOM.x, -ROOM.z - 0.6, ROOM.z + 0.6, WALL_H, 'wall');
@@ -359,7 +383,6 @@ const PAINT: Record<Surface, Painter> = {
     g.fillStyle = '#16181b'; g.fillRect(0, 0, S, S);
     const gr = g.createLinearGradient(0, 0, S, S); gr.addColorStop(0, 'rgba(255,255,255,.12)'); gr.addColorStop(0.5, 'rgba(255,255,255,0)');
     g.fillStyle = gr; g.fillRect(0, 0, S, S);
-    g.fillStyle = '#7dfcc0'; g.font = `bold ${S * 0.09}px monospace`; g.textAlign = 'center'; g.fillText('0.250', S / 2, S * 0.2);
   },
   wicker(g, S, rnd) {
     g.fillStyle = '#3b2a1c'; g.fillRect(0, 0, S, S);
@@ -484,8 +507,14 @@ export function buildArenaMeshes(scene: THREE.Scene): Promise<unknown> {
     scene.add(mesh);
     return mesh;
   };
-  // tub: one moulded shell with rounded ends
-  slab([...TUB.outer, 3], [...TUB.inner, 2.5], 0, TUB.rimY, 0.35, porcelain);
+  // tub: marble deck with a moulded porcelain tub dropped into it, and marble steps up
+  const [ix0, ix1, iz0, iz1] = TUB.inner;
+  slab([...TUB.deck, 0.4], [ix0 - 0.5, ix1 + 0.5, iz0 - 0.5, iz1 + 0.5, 3], 0, TUB.rimY, 0.12, mat('marble'));
+  slab([ix0 - 0.6, ix1 + 0.6, iz0 - 0.6, iz1 + 0.6, 3.1], [...TUB.inner, 2.5], TUB.floorY - 0.2, TUB.rimY + 0.12, 0.18, porcelain);
+  for (let k = 1; k <= TUB_STEPS.n; k++) {
+    const z0 = TUB_STEPS.z1 + (TUB_STEPS.n - k) * TUB_STEPS.tread, top = Math.min(TUB.rimY, k * 0.55);
+    slab([TUB_STEPS.x0, TUB_STEPS.x1, z0, z0 + TUB_STEPS.tread + 0.4, 0.15], null, 0, top, 0.06, mat('marble'));
+  }
   // floating vanity: marble top with an undermount basin, walnut cabinet below, LED strip under it
   slab([...VANITY, 0.3], [...SINK.basin, 1.7], SINK.topY - 0.6, SINK.topY, 0.1, mat('marble'));
   // the cabinet stops below the bowl; around the bowl it reaches up to the counter

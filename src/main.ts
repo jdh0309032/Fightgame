@@ -135,6 +135,22 @@ function eatPellet(i: number, gen: number) {
   p.t = 3 + rngFor(i, gen)() * 4;
 }
 
+gimmicks.food = {
+  pellets,
+  eat: (i) => eatPellet(i, pellets[i].gen + 1),
+  drop(x, z, n, dirX) {
+    // reuse eaten pellets first, then the ones farthest away
+    const order = pellets.map((p, i) => i).sort((a, b) => Number(pellets[a].alive) - Number(pellets[b].alive) ||
+      Math.hypot(pellets[b].x - x, pellets[b].z - z) - Math.hypot(pellets[a].x - x, pellets[a].z - z));
+    for (let k = 0; k < n && k < order.length; k++) {
+      const p = pellets[order[k]];
+      const px = x + dirX * (1.4 + k * 1.3), pz = z + (Math.random() - 0.5) * 1.2;
+      p.x = px; p.z = pz; p.y = groundBelow(px, pz, 3) + 0.2; p.alive = true;
+      p.mesh.position.set(px, p.y, pz);
+    }
+  },
+};
+
 // ---------- multiplayer ----------
 const net = new Net({
   locals: () => (botsLocal ? [player, ...botSlimes] : [player]),
@@ -256,12 +272,12 @@ function updateCamera(dt: number, snap = false) {
   const aspect = window.innerWidth / window.innerHeight;
   camera.aspect = aspect;
   const tanV = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
-  const halfW = 11.5 + 2.5 * Math.min(player.scale, 3); // wide enough to see who's coming; bigger slimes see further
-  const dist = THREE.MathUtils.clamp(halfW / (tanV * aspect), 22, 60);
+  const halfW = 7.5 + 2 * Math.min(player.scale, 3); // close enough to read the props; bigger slimes see further
+  const dist = THREE.MathUtils.clamp(halfW / (tanV * aspect), 15, 46);
   let tx = camTarget.x, ty = camTarget.y, tz = camTarget.z;
   if (player.alive) {
-    tx = THREE.MathUtils.clamp(player.com[0], -ROOM.x + 5, ROOM.x - 5); // follow sideways all the way to the walls
-    ty = player.com[1]; tz = Math.max(player.com[2], -ROOM.z + 11); // don't frame the void past the near wall
+    tx = THREE.MathUtils.clamp(player.com[0], -ROOM.x + 4, ROOM.x - 4); // follow sideways all the way to the walls
+    ty = player.com[1]; tz = Math.max(player.com[2], -ROOM.z + 8); // don't frame the void past the near wall
   }
   const k = snap ? 1 : 1 - Math.exp(-dt * 3.5);
   camTarget.x += (tx - camTarget.x) * k;

@@ -9,7 +9,7 @@ export const MIN_MASS = 0.32;
 export const RESPAWN_MASS = 0.5;
 /** Hard size cap (10 L): keeps the biggest goo inside the room. */
 export const MAX_MASS = 40;
-const MAX_RISE = 10, MAX_FALL = 30, MAX_RUN = 16; // node speed limits (m/s)
+const MAX_RISE = 10, MAX_FALL = 30, MAX_RUN = 16, MAX_LAUNCH = 24; // node speed limits (m/s)
 export const SUBSTEPS = 4;
 const GRAVITY = -16;
 const TURN_RATE = 2.4;          // rad/s, max heading change
@@ -65,6 +65,8 @@ export class Slime {
   respawnT = 0;
   /** Inside a pipe (gimmick): not simulated or drawn until it pops out. */
   transitT = 0;
+  /** Seconds left of a deliberate launch (trampoline, geyser): the rise speed limit is lifted meanwhile. */
+  launchT = 0;
   /** Not drawn (inside a pipe). */
   hidden = false;
   id = '';
@@ -110,7 +112,7 @@ export class Slime {
       const d = Math.hypot(this.x[a] - this.x[b], this.x[a + 1] - this.x[b + 1], this.x[a + 2] - this.x[b + 2]);
       this.rest[k] = this.orig[k] = d;
     }
-    this.alive = true; this.hidden = false; this.transitT = 0; this.released = false; this.overhang = false; this.descendT = 0; this.hurtT = 0.8;
+    this.alive = true; this.hidden = false; this.transitT = 0; this.launchT = 0; this.released = false; this.overhang = false; this.descendT = 0; this.hurtT = 0.8;
     this.computeCOM();
   }
 
@@ -389,13 +391,15 @@ export class Slime {
   finish(h: number) {
     const inv = 1 / h;
     let mx = 0, my = 0, mz = 0;
+    if (this.launchT > 0) this.launchT -= h;
+    const rise = this.launchT > 0 ? MAX_LAUNCH : MAX_RISE;
     for (let i = 0; i < N; i++) {
       const o = i * 3;
       this.v[o] = (this.p[o] - this.x[o]) * inv;
       this.v[o + 1] = (this.p[o + 1] - this.x[o + 1]) * inv;
       this.v[o + 2] = (this.p[o + 2] - this.x[o + 2]) * inv;
       // depenetration from a deep overlap must not turn into a launch
-      if (this.v[o + 1] > MAX_RISE) this.v[o + 1] = MAX_RISE; else if (this.v[o + 1] < -MAX_FALL) this.v[o + 1] = -MAX_FALL;
+      if (this.v[o + 1] > rise) this.v[o + 1] = rise; else if (this.v[o + 1] < -MAX_FALL) this.v[o + 1] = -MAX_FALL;
       const hs = Math.hypot(this.v[o], this.v[o + 2]);
       if (hs > MAX_RUN) { this.v[o] *= MAX_RUN / hs; this.v[o + 2] *= MAX_RUN / hs; }
       mx += this.v[o]; my += this.v[o + 1]; mz += this.v[o + 2];

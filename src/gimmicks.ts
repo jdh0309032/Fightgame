@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-import { TOILET, SINK, VANITY, TUB, SHOWER, FLOOR_DRAIN, DRYER, DOOR, TP_ROLL, TRASH, PUMP, CUP, ROOM, groundBelow } from './arena';
+import { TOILET, LADDER, SINK, VANITY, SPONGE, TUB, SHOWER, FLOOR_DRAIN, DRAINS, DRYER, DOOR, TP_ROLL, TRASH, PUMP, CUP, ROOM, SCALE, TOOTHPASTE, VACUUM, groundBelow } from './arena';
 
 const WATER_SX = 1.25, WATER_SZ = 2.3; // water surface radii in the bowl
 import { loadModel } from './assets';
@@ -17,9 +17,10 @@ import { Slime, N, MIN_MASS } from './xpbd';
  * Only slimes this client simulates are moved; remote ones are driven by their owners.
  */
 
-const FLUSH_ARM = 0.35, FLUSH_SWIRL = 1.6, FLUSH_COOL = 6;
+const FLUSH_ARM = 0.5, FLUSH_SWIRL = 1.4, FLUSH_COOL = 1.5;
 const FLUSH_KEEP = 0.75;          // share of goo that survives the trip
-const SINK_MAX_MASS = 6;          // 1.5 L: anything bigger won't fit the drain
+const HOLE_COOL = 2.5;            // after popping out, a slime can't fall straight back into a hole
+const PASTE_COOL = 7;
 const JET_EVERY = 4.5, JET_WARN = 0.8;
 const DRYER_ON = 4.5, DRYER_OFF = 3.5;
 const RAIN_ON = 5, RAIN_OFF = 6;
@@ -35,6 +36,15 @@ interface Ride {
   exit: Exit;
 }
 export type GimmickEvent = { text: string; who: Slime | null };
+/** Pellet access for the gimmicks that eat or spill food. */
+export interface FoodHooks {
+  pellets: readonly { x: number; z: number; alive: boolean }[];
+  eat(i: number): void;
+  /** Lay n pellets in a line from (x, z) along dirX. */
+  drop(x: number, z: number, n: number, dirX: number): void;
+}
+/** A hole in the pipe network: whatever slips in comes out at `exit`. */
+interface Hole { x: number; z: number; y: number; r: number; exit: Exit; keep: number; inDur: number; pipeDur: number; text: string }
 
 const inRect = (x: number, z: number, r: readonly number[], m = 0) => x > r[0] - m && x < r[1] + m && z > r[2] - m && z < r[3] + m;
 const ease = (u: number) => u * u * (3 - 2 * u);
@@ -51,6 +61,12 @@ export class Gimmicks {
   private rainT = RAIN_OFF;
   rainOn = false;
   private drift = new Map<Slime, [number, number]>();
+  food: FoodHooks | null = null;
+  private holes: Hole[];
+  private cool = new Map<Slime, number>();
+  private bounceCool = new Map<Slime, number>();
+  private pasteT = 0;
+  private vac = { x: 0, z: 0, a: 0.6, turnT: 3 };
   private duck = { x: 16.5, z: -34.2, vx: 0.8, vz: 0.5, yaw: 0 };
   private time = 0;
 
@@ -68,6 +84,16 @@ export class Gimmicks {
   private parts: { x: number; y: number; z: number; vx: number; vy: number; vz: number; life: number; r: number }[] = [];
   private foam: THREE.InstancedMesh;
   private foamPos: { x: number; z: number; r: number; ph: number }[] = [];
+  private sponge!: THREE.Object3D;
+  private spongeSquash = 0;
+  private paste!: THREE.Object3D;
+  private pasteSquash = 0;
+  private scaleCtx!: CanvasRenderingContext2D;
+  private scaleTex!: THREE.CanvasTexture;
+  private scaleShown = -2;
+  private vacMesh!: THREE.Object3D;
+  private vacBrush!: THREE.Object3D;
+  private swirls: THREE.Mesh[] = [];
   private m = new THREE.Matrix4();
   private q = new THREE.Quaternion();
   private v3 = new THREE.Vector3();
@@ -126,8 +152,18 @@ export class Gimmicks {
     // ---------------- vanity, sink, mirror
     const grateMat = new THREE.MeshStandardMaterial({ map: new THREE.CanvasTexture(grateCanvas()), metalness: 0.9, roughness: 0.3 });
     const grate = (x: number, y: number, z: number, r: number) => { const g = cyl(r, 0.04, grateMat, 32); g.position.set(x, y, z); add(g, false); };
-    grate(FLOOR_DRAIN[0], 0.03, FLOOR_DRAIN[1], 1.0);
-    grate(SINK.drain[0], SINK.floorY + 0.02, SINK.drain[1], 0.5);
+    grate(FLOOR_DRAIN[0], 0.03, FLOOR_DRAIN[1], 1.3);
+    grate(DRAINS.mid[0], 0.03, DRAINS.mid[1], 1.3);
+    grate(DRAINS.side[0], 0.03, DRAINS.side[1], 1.3);
+    grate(TUB.drain[0], TUB.floorY + 0.03, TUB.drain[1], 0.8);
+    // a slow whirl over every hole so it reads as "go in here"
+    const swirlTex = new THREE.CanvasTexture(swirlCanvas(true));
+    for (const [x, y, z, r] of [[FLOOR_DRAIN[0], 0.07, FLOOR_DRAIN[1], 2], [DRAINS.mid[0], 0.07, DRAINS.mid[1], 2], [DRAINS.side[0], 0.07, DRAINS.side[1], 2],
+      [TUB.drain[0], TUB.floorY + 0.07, TUB.drain[1], 1.3], [SINK.drain[0], SINK.floorY + 0.06, SINK.drain[1], 0.9]]) {
+      const w = new THREE.Mesh(new THREE.CircleGeometry(r, 40), new THREE.MeshBasicMaterial({ map: swirlTex, transparent: true, opacity: 0.55, depthWrite: false }));
+      w.rotation.x = -Math.PI / 2; w.position.set(x, y, z); scene.add(w); this.swirls.push(w);
+    }
+    grate(SINK.drain[0], SINK.floorY + 0.02, SINK.drain[1], 0.6);
     const tap = cyl(0.17, 2.2, chrome); tap.position.set(SINK.drain[0], SINK.topY + 1.1, 37.4); add(tap);
     const spout = cyl(0.12, 1.5, chrome); spout.rotation.x = Math.PI / 2; spout.position.set(SINK.drain[0], SINK.topY + 2.1, 36.7); add(spout);
     for (const dx of [-1.3, 1.3]) { const h = cyl(0.22, 0.5, chrome); h.position.set(SINK.drain[0] + dx, SINK.topY + 0.25, 37.4); add(h); }
@@ -153,7 +189,8 @@ export class Gimmicks {
     }
 
     // ---------------- tub: faucet, foam, rubber duck
-    const tubTap = cyl(0.25, 2.2, chrome); tubTap.rotation.x = Math.PI / 2; tubTap.position.set((TUB.inner[0] + TUB.inner[1]) / 2, TUB.rimY + 0.9, TUB.outer[2] + 0.6); add(tubTap);
+    const tubTap = cyl(0.3, 2.6, chrome); tubTap.rotation.z = Math.PI / 2; tubTap.position.set(TUB.faucet[0] + 0.6, TUB.rimY + 0.9, TUB.faucet[1]); add(tubTap);
+    const tubTapBase = cyl(0.45, 1.2, chrome); tubTapBase.position.set(TUB.inner[1] + 0.9, TUB.rimY + 0.5, TUB.faucet[1]); add(tubTapBase);
     const fr = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.25, transparent: true, opacity: 0.85 });
     const nf = 70;
     this.foam = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 12, 8), fr, nf);
@@ -169,7 +206,7 @@ export class Gimmicks {
     const stand = makeDuck();
     this.duckMesh.add(stand);
     add(this.duckMesh);
-    loadModel('duck').then((o) => { o.scale.setScalar(10); this.duckMesh.remove(stand); this.duckMesh.add(o); }).catch(() => {});
+    loadModel('duck').then((o) => { o.scale.setScalar(16); this.duckMesh.remove(stand); this.duckMesh.add(o); }).catch(() => {});
 
     // ---------------- shower booth
     const glass = new THREE.MeshPhysicalMaterial({ color: 0xcfeaf5, roughness: 0.05, transparent: true, opacity: 0.22, metalness: 0, side: THREE.DoubleSide, depthWrite: false });
@@ -192,13 +229,13 @@ export class Gimmicks {
     roll.rotation.z = Math.PI / 2; roll.position.set((TP_ROLL.x0 + TP_ROLL.x1) / 2, TP_ROLL.r, TP_ROLL.z);
     add(roll);
     for (const ex of [TP_ROLL.x0, TP_ROLL.x1]) {
-      const ring = new THREE.Mesh(new THREE.RingGeometry(0.32, TP_ROLL.r, 32), new THREE.MeshStandardMaterial({ color: 0xf0eee6, side: THREE.DoubleSide }));
+      const ring = new THREE.Mesh(new THREE.RingGeometry(TP_ROLL.r * 0.4, TP_ROLL.r, 32), new THREE.MeshStandardMaterial({ color: 0xf0eee6, side: THREE.DoubleSide }));
       ring.rotation.y = Math.PI / 2; ring.position.set(ex, TP_ROLL.r, TP_ROLL.z); scene.add(ring);
-      const core = new THREE.Mesh(new THREE.CircleGeometry(0.32, 24), new THREE.MeshStandardMaterial({ color: 0x8a6a45, side: THREE.DoubleSide }));
+      const core = new THREE.Mesh(new THREE.CircleGeometry(TP_ROLL.r * 0.4, 24), new THREE.MeshStandardMaterial({ color: 0x8a6a45, side: THREE.DoubleSide }));
       core.rotation.y = Math.PI / 2; core.position.set(ex + (ex < 0 ? 0.01 : -0.01), TP_ROLL.r, TP_ROLL.z); scene.add(core);
     }
-    const tail = new THREE.Mesh(new THREE.PlaneGeometry(len * 0.9, 3), new THREE.MeshStandardMaterial({ color: 0xfbfbf6, roughness: 0.9, side: THREE.DoubleSide }));
-    tail.rotation.x = -Math.PI / 2; tail.position.set((TP_ROLL.x0 + TP_ROLL.x1) / 2, 0.02, TP_ROLL.z - 2.2); scene.add(tail);
+    const tail = new THREE.Mesh(new THREE.PlaneGeometry(len * 0.9, 7), new THREE.MeshStandardMaterial({ color: 0xfbfbf6, roughness: 0.9, side: THREE.DoubleSide }));
+    tail.rotation.x = -Math.PI / 2; tail.position.set((TP_ROLL.x0 + TP_ROLL.x1) / 2, 0.02, TP_ROLL.z - TP_ROLL.r - 3.4); scene.add(tail);
     const can = cyl(TRASH.r, TRASH.h, new THREE.MeshStandardMaterial({ color: 0x1d1f22, metalness: 0.7, roughness: 0.35 }), 32, TRASH.r * 0.9);
     can.position.set(TRASH.x, TRASH.h / 2, TRASH.z); add(can);
     const canLid = cyl(TRASH.r * 1.03, 0.25, chrome, 32); canLid.position.set(TRASH.x, TRASH.h + 0.1, TRASH.z); add(canLid);
@@ -210,7 +247,7 @@ export class Gimmicks {
     const noz = cyl(0.45, 1, shellMat, 24, 0.68); noz.rotation.z = -Math.PI / 2; noz.position.x = -1.6; dryer.add(noz);
     const handle = cyl(0.38, 2, shellMat); handle.position.set(0.4, -0.3, 1); handle.rotation.x = -Math.PI / 2.3; dryer.add(handle);
     this.fanBlades = new THREE.Mesh(new THREE.BoxGeometry(0.05, 1.3, 0.25), dark); this.fanBlades.position.x = 1.22; dryer.add(this.fanBlades);
-    dryer.scale.setScalar(0.55); dryer.position.set(DRYER.at[0], 0.45, DRYER.at[1]);
+    dryer.scale.setScalar(1.15); dryer.position.set(DRYER.at[0], 0.92, DRYER.at[1]);
     add(dryer);
     const ns = 34;
     this.streaks = new THREE.InstancedMesh(new THREE.BoxGeometry(1.4, 0.04, 0.04), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.45 }), ns);
@@ -226,11 +263,114 @@ export class Gimmicks {
     const towel = new THREE.Mesh(new THREE.PlaneGeometry(6.4, 8), new THREE.MeshStandardMaterial({ color: 0xe9e2d6, roughness: 0.95, side: THREE.DoubleSide }));
     towel.rotation.y = -Math.PI / 2; towel.position.set(ROOM.x - 0.3, 9, 11); scene.add(towel);
 
+    // ---------------- kids' potty ladder in front of the toilet
+    {
+      const tread = new THREE.MeshPhysicalMaterial({ color: 0xf3efe8, roughness: 0.35, clearcoat: 0.4 });
+      const rail = new THREE.MeshPhysicalMaterial({ color: 0x8fd3c7, roughness: 0.3, clearcoat: 0.5 });
+      const { x0, x1, z1, tread: td, n } = LADDER;
+      for (let k = 1; k <= n; k++) {
+        const zc = z1 - (n - k) * td - td / 2;
+        const t = rbox(x1 - x0 - 0.5, 0.22, td * 0.9, tread, 0.08); t.position.set((x0 + x1) / 2, k * 0.5 - 0.11, zc); add(t);
+      }
+      const len = Math.hypot(n * td, n * 0.5 + 0.6), ang = Math.atan2(n * 0.5 + 0.6, n * td);
+      for (const x of [x0 + 0.15, x1 - 0.15]) {
+        const r = rbox(0.3, 0.7, len, rail, 0.12);
+        r.position.set(x, (n * 0.5 + 0.6) / 2 - 0.2, z1 - n * td / 2); r.rotation.x = ang; add(r);
+      }
+    }
+
+    // ---------------- bath sponge trampoline
+    {
+      const c = document.createElement('canvas'); c.width = c.height = 128;
+      const g = c.getContext('2d')!;
+      g.fillStyle = '#f2c94c'; g.fillRect(0, 0, 128, 128);
+      for (let i = 0; i < 260; i++) { g.fillStyle = `rgba(150,100,10,${0.15 + Math.random() * 0.35})`; g.beginPath(); g.arc(Math.random() * 128, Math.random() * 128, 1 + Math.random() * 3.5, 0, 7); g.fill(); }
+      const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+      const [sx0, sx1, sz0, sz1] = SPONGE.rect;
+      const body = rbox(sx1 - sx0, 1.4, sz1 - sz0, new THREE.MeshStandardMaterial({ map: tex, bumpMap: tex, bumpScale: 4, roughness: 1 }), 0.6);
+      body.position.y = 0.7;
+      const scrub = rbox(sx1 - sx0 - 0.4, 0.5, sz1 - sz0 - 0.4, new THREE.MeshStandardMaterial({ color: 0x3fa266, roughness: 1 }), 0.2);
+      scrub.position.y = -0.1;
+      this.sponge = new THREE.Group(); this.sponge.add(body, scrub);
+      this.sponge.position.set((sx0 + sx1) / 2, -0.9, (sz0 + sz1) / 2); // mostly sunk: its top sits at SPONGE.top
+      add(this.sponge);
+    }
+
+    // ---------------- toothpaste tube: squeeze it and food squirts out
+    {
+      const [tx0, tx1, tz0, tz1] = TOOTHPASTE.rect, h = TOOTHPASTE.top;
+      const tube = new THREE.Group();
+      const bodyMat = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.3, clearcoat: 0.6 });
+      const body = new THREE.Mesh(new THREE.CapsuleGeometry(1, tx1 - tx0 - 3.4, 8, 24), bodyMat);
+      body.rotation.z = Math.PI / 2; body.scale.set(h / 2, 1, (tz1 - tz0) / 2); body.position.x = 0.4;
+      const stripe = new THREE.Mesh(new THREE.CylinderGeometry(1.01, 1.01, 2.2, 24, 1, true), new THREE.MeshStandardMaterial({ color: 0x2f7de1, roughness: 0.4 }));
+      stripe.rotation.z = Math.PI / 2; stripe.scale.set(h / 2, 1, (tz1 - tz0) / 2); stripe.position.x = 0.4;
+      const crimp = new THREE.Mesh(new THREE.BoxGeometry(0.6, h * 0.2, tz1 - tz0 + 0.3), bodyMat); crimp.position.x = -(tx1 - tx0) / 2 + 0.3;
+      const cap = cyl(0.55, 1, new THREE.MeshStandardMaterial({ color: 0x2f7de1, roughness: 0.3 }), 20); cap.rotation.z = Math.PI / 2; cap.position.x = (tx1 - tx0) / 2 - 0.5;
+      tube.add(body, stripe, crimp, cap);
+      tube.position.set((tx0 + tx1) / 2, h / 2, (tz0 + tz1) / 2);
+      this.paste = tube; add(tube);
+    }
+
+    // ---------------- bathroom scale read-out
+    {
+      const c = document.createElement('canvas'); c.width = 256; c.height = 96;
+      this.scaleCtx = c.getContext('2d')!;
+      this.scaleTex = new THREE.CanvasTexture(c); this.scaleTex.colorSpace = THREE.SRGBColorSpace; this.scaleTex.flipY = false;
+      const [x0, x1, z0] = SCALE.rect;
+      const lcd = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 1.3), new THREE.MeshBasicMaterial({ map: this.scaleTex, transparent: true }));
+      lcd.rotation.x = -Math.PI / 2; lcd.scale.x = -1;  lcd.position.set((x0 + x1) / 2, SCALE.top + 0.02, z0 + 1.1); scene.add(lcd);
+      this.drawScale(0);
+    }
+
+    // ---------------- robot vacuum
+    {
+      const v = new THREE.Group();
+      const shell = cyl(VACUUM.r, VACUUM.h * 0.8, new THREE.MeshPhysicalMaterial({ color: 0x23262b, roughness: 0.25, clearcoat: 1, metalness: 0.2 }), 48);
+      shell.position.y = VACUUM.h * 0.45;
+      const bumper = new THREE.Mesh(new THREE.TorusGeometry(VACUUM.r, 0.14, 8, 48, Math.PI), new THREE.MeshStandardMaterial({ color: 0x9aa1a9, roughness: 0.5 }));
+      bumper.rotation.x = Math.PI / 2; bumper.position.y = 0.35;
+      const lidar = cyl(0.8, 0.35, new THREE.MeshStandardMaterial({ color: 0x15171a, roughness: 0.4 }), 24); lidar.position.set(0, VACUUM.h + 0.15, -0.9);
+      const led = new THREE.Mesh(new THREE.RingGeometry(1.4, 1.6, 40), new THREE.MeshBasicMaterial({ color: 0x46e0ff })); led.rotation.x = -Math.PI / 2; led.position.y = VACUUM.h * 0.86;
+      this.vacBrush = new THREE.Group();
+      for (let i = 0; i < 3; i++) { const b = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.05, 0.08), new THREE.MeshStandardMaterial({ color: 0x8b6f3e })); b.rotation.y = i * 2.09; b.position.x = 0.8; const arm = new THREE.Group(); arm.rotation.y = i * 2.09; arm.add(b); this.vacBrush.add(arm); }
+      this.vacBrush.position.set(VACUUM.r * 0.7, 0.06, VACUUM.r * 0.6);
+      v.add(shell, bumper, lidar, led, this.vacBrush);
+      this.vacMesh = v; add(v);
+      this.vac.x = (VACUUM.area[0] + VACUUM.area[1]) / 2; this.vac.z = (VACUUM.area[2] + VACUUM.area[3]) / 2;
+    }
+
+    // ---------------- the pipe network
+    const up = (x: number, z: number, my: number, vx: number, vy: number, vz: number, mx = x, mz = z): Exit => ({ x, z, mx, my, mz, vx, vy, vz });
+    this.holes = [
+      { x: FLOOR_DRAIN[0], z: FLOOR_DRAIN[1], y: 0, r: 1.3, keep: 1, inDur: 0.55, pipeDur: 0.9, text: '🚿 배수구 → 세면대로!',
+        exit: up(SINK.drain[0], SINK.drain[1], SINK.floorY + 0.1, 0, 8, -1.6) },
+      { x: SINK.drain[0], z: SINK.drain[1], y: SINK.floorY, r: 0.9, keep: 1, inDur: 0.5, pipeDur: 0.65, text: '🚰 세면대 배수구로 쏙!',
+        exit: up(SINK.outlet[0], SINK.outlet[1] - 1.2, 0.55, (Math.random() - 0.5) * 1.5, 2, -7, SINK.outlet[0], SINK.outlet[1] - 0.2) },
+      { x: TUB.drain[0], z: TUB.drain[1], y: TUB.floorY, r: 1.2, keep: 1, inDur: 0.55, pipeDur: 0.9, text: '🛁 욕조 배수구 → 분수!',
+        exit: up(DRAINS.mid[0], DRAINS.mid[1], 0.3, 0, 17, 0) },
+      { x: DRAINS.mid[0], z: DRAINS.mid[1], y: 0, r: 1.3, keep: 1, inDur: 0.5, pipeDur: 0.9, text: '🕳️ 하수구 → 변기로…',
+        exit: up(TOILET.center[0], TOILET.center[1], TOILET.waterY + 0.1, 0, 6, 0) },
+      { x: DRAINS.side[0], z: DRAINS.side[1], y: 0, r: 1.3, keep: 1, inDur: 0.5, pipeDur: 0.9, text: '🕳️ 하수구 → 욕조 수도꼭지!',
+        exit: up(TUB.faucet[0] - 1.6, TUB.faucet[1], TUB.rimY + 0.9, -7, 2, 0, TUB.faucet[0] - 0.5, TUB.faucet[1]) },
+    ];
+
     // ---------------- splash / bubble particles
     this.splash = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 10, 8),
       new THREE.MeshStandardMaterial({ color: 0xbfe6ff, roughness: 0.05, transparent: true, opacity: 0.75 }), 120);
     this.splash.frustumCulled = false;
     scene.add(this.splash);
+  }
+
+  private drawScale(mass: number) {
+    this.scaleShown = mass;
+    const g = this.scaleCtx;
+    g.fillStyle = '#0d1a14'; g.fillRect(0, 0, 256, 96);
+    g.fillStyle = mass > 0 ? '#7dffb0' : '#2f5a44';
+    g.font = 'bold 58px monospace'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    const ml = mass * 250;
+    g.fillText(mass > 0 ? (ml >= 1000 ? (ml / 1000).toFixed(2) + 'L' : Math.round(ml) + 'ml') : '0ml', 128, 50);
+    this.scaleTex.needsUpdate = true;
   }
 
   private newStreak(any = false) {
@@ -262,8 +402,10 @@ export class Gimmicks {
   }
 
   private emerge(s: Slime, e: Exit) {
-    const y = groundBelow(e.x, e.z, 4);
+    const y = groundBelow(e.x, e.z, e.my + 1);
     s.spawn(e.x, y, e.z, s.targetMass, Math.atan2(e.vx, e.vz));
+    if (e.vy > 9) s.launchT = 0.8; // geysers may throw higher than a slime could ever jump
+    this.cool.set(s, HOLE_COOL);
     // start squeezed into the pipe mouth; the body's own springs push it back out (a squirt, not a pop)
     for (let i = 0; i < N; i++) {
       const o = i * 3;
@@ -312,13 +454,15 @@ export class Gimmicks {
     this.time += dt;
     this.updateRides(dt);
     const live = slimes.filter((s) => s.alive && s.transitT <= 0 && own(s));
+    for (const m of [this.cool, this.bounceCool]) for (const [s, t] of m) { if (t <= dt) m.delete(s); else m.set(s, t - dt); }
 
     // ---- toilet flush
     const [tcx, tcz] = TOILET.center;
     const inBowl = (s: Slime) => inRect(s.com[0], s.com[2], TOILET.bowl, 0.4) && s.com[1] < TOILET.rimY + 0.5;
     if (this.flushState === 'idle') {
       for (const s of live) {
-        if (pressing(s)) {
+        // the pedal, or simply landing in the bowl, flushes
+        if (pressing(s) || (inBowl(s) && !this.cool.has(s))) {
           this.flushState = 'armed'; this.flushT = FLUSH_ARM;
           this.events.push({ text: '🚽 물 내림!', who: s });
           break;
@@ -355,16 +499,84 @@ export class Gimmicks {
       } else if (this.flushState === 'cool' && this.flushT <= 0) this.flushState = 'idle';
     }
 
-    // ---- sink drain -> pipe -> under the vanity
+    // ---- the pipe network: every drain swallows whatever slides over it and spits it out somewhere else
     for (const s of live) {
-      if (s.transitT > 0) continue;
-      const d = Math.hypot(s.com[0] - SINK.drain[0], s.com[2] - SINK.drain[1]);
-      if (d < 0.8 && s.com[1] < SINK.floorY + 1.2 && s.targetMass < SINK_MAX_MASS) {
-        this.ride(s, SINK.drain[0], SINK.floorY, SINK.drain[1], {
-          x: SINK.outlet[0], z: SINK.outlet[1] - 1.2, mx: SINK.outlet[0], my: 0.55, mz: SINK.outlet[1] - 0.2,
-          vx: (Math.random() - 0.5) * 1.5, vy: 2, vz: -7,
-        }, 1, 0.5, 0.65);
-        this.events.push({ text: '🚰 배수구로 쏙!', who: s });
+      if (s.transitT > 0 || this.cool.has(s)) continue;
+      for (const h of this.holes) {
+        if (Math.hypot(s.com[0] - h.x, s.com[2] - h.z) > h.r + 0.25 * s.radius || s.com[1] > h.y + s.radius + 0.6) continue;
+        this.ride(s, h.x, h.y, h.z, { ...h.exit }, h.keep, h.inDur, h.pipeDur);
+        this.events.push({ text: h.text, who: s });
+        break;
+      }
+    }
+
+    // ---- sponge trampoline: up onto the vanity
+    {
+      const [x0, x1, z0, z1] = SPONGE.rect;
+      for (const s of live) {
+        if (this.bounceCool.has(s) || s.transitT > 0) continue;
+        if (s.com[0] < x0 || s.com[0] > x1 || s.com[2] < z0 || s.com[2] > z1 || s.com[1] > SPONGE.top + s.radius * 1.3 + 0.3) continue;
+        const k = Math.min(1.15, Math.pow(s.scale, 0.1));
+        for (let i = 0; i < N; i++) { const o = i * 3; s.v[o + 1] = 19 * k; s.v[o + 2] = 6; }
+        s.launchT = 0.9;
+        this.bounceCool.set(s, 1);
+        this.spongeSquash = 1;
+        this.burst(s.com[0], SPONGE.top + 0.2, s.com[2], 10, 3, 4, 0.12);
+        this.events.push({ text: '🧽 퐁!', who: s });
+      }
+    }
+
+    // ---- toothpaste tube: bump it and food squirts out
+    this.pasteT -= dt;
+    if (this.pasteT <= 0) {
+      const [x0, x1, z0, z1] = TOOTHPASTE.rect;
+      for (const s of live) {
+        const m = s.radius + 0.4;
+        if (s.com[0] < x0 - m || s.com[0] > x1 + m || s.com[2] < z0 - m || s.com[2] > z1 + m || s.com[1] > TOOTHPASTE.top + s.radius + 1) continue;
+        this.pasteT = PASTE_COOL; this.pasteSquash = 1;
+        this.food?.drop(TOOTHPASTE.nozzle[0], TOOTHPASTE.nozzle[1], 5, 1);
+        this.burst(TOOTHPASTE.nozzle[0] + 0.6, 0.6, TOOTHPASTE.nozzle[1], 12, 3, 3, 0.16);
+        this.events.push({ text: '🪥 치약 쭈욱! 먹이 등장', who: s });
+        break;
+      }
+    }
+
+    // ---- bathroom scale shows whoever stands on it
+    {
+      const [x0, x1, z0, z1] = SCALE.rect;
+      let shown = 0;
+      for (const s of slimes) if (s.alive && s.com[0] > x0 && s.com[0] < x1 && s.com[2] > z0 && s.com[2] < z1 && s.com[1] < SCALE.top + s.radius + 0.6) shown = Math.max(shown, s.mass);
+      if (Math.abs(shown - this.scaleShown) > 0.01) this.drawScale(shown);
+    }
+
+    // ---- robot vacuum: wanders the open floor, shoves slimes, slurps up food and small fry
+    {
+      const v = this.vac, sp = 3.4, [ax0, ax1, az0, az1] = VACUUM.area;
+      v.turnT -= dt;
+      const nx = v.x + Math.sin(v.a) * sp * dt, nz = v.z + Math.cos(v.a) * sp * dt;
+      const blocked = nx < ax0 || nx > ax1 || nz < az0 || nz > az1 ||
+        groundBelow(nx + Math.sin(v.a) * VACUUM.r, nz + Math.cos(v.a) * VACUUM.r, 3) > 0.6;
+      if (blocked || v.turnT <= 0) { v.a += (blocked ? 2 : 0.6) + Math.random() * 1.6 * (Math.random() < 0.5 ? -1 : 1); v.turnT = 3 + Math.random() * 4; }
+      else { v.x = nx; v.z = nz; }
+      const fx = Math.sin(v.a), fz = Math.cos(v.a);
+      for (const s of live) {
+        const dx = s.com[0] - v.x, dz = s.com[2] - v.z, d = Math.hypot(dx, dz);
+        if (d > VACUUM.r + s.radius + 0.5 || s.com[1] > VACUUM.h + s.radius) continue;
+        if (s.targetMass < 1.6 && d < VACUUM.r * 0.9 && !this.cool.has(s) && dx * fx + dz * fz > 0) {
+          // sucked in at the front, blown out of the back
+          this.ride(s, v.x, 0.4, v.z, { x: v.x - fx * (VACUUM.r + 2.2), z: v.z - fz * (VACUUM.r + 2.2), mx: v.x - fx * VACUUM.r, my: 0.5, mz: v.z - fz * VACUUM.r, vx: -fx * 9, vy: 4, vz: -fz * 9 }, 0.92, 0.35, 0.6);
+          this.events.push({ text: '🤖 로봇청소기에 빨려들어감!', who: s });
+          continue;
+        }
+        for (let i = 0; i < N; i++) {
+          const o = i * 3;
+          const ex = s.x[o] - v.x, ez = s.x[o + 2] - v.z, e = Math.hypot(ex, ez), R = VACUUM.r + s.nodeR;
+          if (e < R && e > 1e-3 && s.x[o + 1] < VACUUM.h + 0.6) { s.v[o] += (ex / e * (R - e) * 24 + fx * sp * 0.6) * dt * 4; s.v[o + 2] += (ez / e * (R - e) * 24 + fz * sp * 0.6) * dt * 4; }
+        }
+      }
+      if (this.food) {
+        const ps = this.food.pellets;
+        for (let i = 0; i < ps.length; i++) if (ps[i].alive && Math.hypot(ps[i].x - v.x, ps[i].z - v.z) < VACUUM.r) this.food.eat(i);
       }
     }
 
@@ -400,13 +612,13 @@ export class Gimmicks {
     const sp = Math.hypot(dk.vx, dk.vz) || 1; dk.vx = dk.vx / sp * 1.1; dk.vz = dk.vz / sp * 1.1;
     dk.x += dk.vx * dt; dk.z += dk.vz * dt;
     const [ux0, ux1, uz0, uz1] = TUB.inner;
-    if (dk.x < ux0 + 1.2 || dk.x > ux1 - 1.2) { dk.vx *= -1; dk.x = Math.min(ux1 - 1.2, Math.max(ux0 + 1.2, dk.x)); }
-    if (dk.z < uz0 + 1.2 || dk.z > uz1 - 1.2) { dk.vz *= -1; dk.z = Math.min(uz1 - 1.2, Math.max(uz0 + 1.2, dk.z)); }
+    if (dk.x < ux0 + 2.4 || dk.x > ux1 - 2.4) { dk.vx *= -1; dk.x = Math.min(ux1 - 2.4, Math.max(ux0 + 2.4, dk.x)); }
+    if (dk.z < uz0 + 2.3 || dk.z > uz1 - 2.3) { dk.vz *= -1; dk.z = Math.min(uz1 - 2.3, Math.max(uz0 + 2.3, dk.z)); }
     for (const s of live) {
       if (Math.abs(s.com[0] - dk.x) > 4 || Math.abs(s.com[2] - dk.z) > 4) continue;
       for (let i = 0; i < N; i++) {
         const o = i * 3;
-        const dx = s.x[o] - dk.x, dz = s.x[o + 2] - dk.z, d = Math.hypot(dx, dz), R = 1.2 + s.nodeR;
+        const dx = s.x[o] - dk.x, dz = s.x[o + 2] - dk.z, d = Math.hypot(dx, dz), R = 2.2 + s.nodeR;
         if (d < R && d > 1e-3 && s.x[o + 1] < TUB.floorY + 2) { s.v[o] += dx / d * (R - d) * 30 * dt; s.v[o + 2] += dz / d * (R - d) * 30 * dt; }
       }
     }
@@ -481,6 +693,15 @@ export class Gimmicks {
     }
     this.foam.instanceMatrix.needsUpdate = true;
 
+    for (const w of this.swirls) w.rotation.z -= dt * 1.6;
+    this.spongeSquash = Math.max(0, this.spongeSquash - dt * 4);
+    this.sponge.scale.set(1 + 0.06 * this.spongeSquash, 1 - 0.35 * this.spongeSquash, 1 + 0.06 * this.spongeSquash);
+    this.pasteSquash = Math.max(0, this.pasteSquash - dt * 1.5);
+    this.paste.scale.set(1, 1 - 0.4 * this.pasteSquash, 1 + 0.12 * this.pasteSquash);
+    this.vacMesh.position.set(this.vac.x, 0, this.vac.z);
+    this.vacMesh.rotation.y = this.vac.a;
+    this.vacBrush.rotation.y += dt * 14;
+
     const dk = this.duck;
     const yaw = Math.atan2(dk.vx, dk.vz);
     this.duckMesh.position.set(dk.x, TUB.floorY + 0.05 + 0.06 * Math.sin(this.time * 3), dk.z);
@@ -524,12 +745,13 @@ function makeDuck() {
   return g;
 }
 
-function swirlCanvas() {
+function swirlCanvas(hole = false) {
   const S = 256, c = document.createElement('canvas');
   c.width = c.height = S;
   const g = c.getContext('2d')!;
   const gr = g.createRadialGradient(S / 2, S / 2, 6, S / 2, S / 2, S * 0.5);
-  gr.addColorStop(0, '#174f86'); gr.addColorStop(1, '#a3dcf5');
+  if (hole) { gr.addColorStop(0, 'rgba(10,20,30,.85)'); gr.addColorStop(0.55, 'rgba(60,120,160,.35)'); gr.addColorStop(1, 'rgba(160,220,255,0)'); }
+  else { gr.addColorStop(0, '#174f86'); gr.addColorStop(1, '#a3dcf5'); }
   g.fillStyle = gr; g.fillRect(0, 0, S, S);
   g.strokeStyle = 'rgba(255,255,255,.55)'; g.lineWidth = 3;
   for (let arm = 0; arm < 4; arm++) {
