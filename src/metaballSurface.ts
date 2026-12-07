@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { MarchingCubes } from 'three/examples/jsm/objects/MarchingCubes.js';
 import { N, type Slime } from './xpbd';
 import type { Ball } from './absorb';
+import type { Skin } from './skins';
 
 const RES = 30;
 const ISO = 80;
@@ -58,6 +59,8 @@ const eyeWhite = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.
 const eyePupil = new THREE.MeshStandardMaterial({ color: 0x0a0a10, roughness: 0.1 });
 const eyeGeo = new THREE.SphereGeometry(1, 20, 14);
 const bubbleMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.05, emissive: 0x334455, emissiveIntensity: 0.4 });
+const chipGeo = new THREE.BoxGeometry(1.6, 0.8, 1.2);
+const starGeo = new THREE.OctahedronGeometry(1.3);
 
 export class SlimeSurface {
   mc: MarchingCubes;
@@ -69,13 +72,17 @@ export class SlimeSurface {
   private eyeInit = false;
   private radii = new Float32Array(N);       // uneven node sizes -> lumpy, organic outline
   private bubbles: { mesh: THREE.Mesh; node: number; k: number; ph: number; r: number }[] = [];
+  private yolk: THREE.Mesh | null = null;
+  private yolkSize = 0;
+  private yolkPos = new THREE.Vector3();
   private time = Math.random() * 10;
 
   /** Everything this surface put in the scene (for render passes that must leave slimes out). */
-  objects(): THREE.Object3D[] { return [this.mc, this.eyes, ...this.bubbles.map((b) => b.mesh)]; }
+  objects(): THREE.Object3D[] { return [this.mc, this.eyes, ...this.bubbles.map((b) => b.mesh), ...(this.yolk ? [this.yolk] : [])]; }
 
-  constructor(scene: THREE.Scene, color: number) {
-    this.material = makeSlimeMaterial(color);
+  constructor(scene: THREE.Scene, color: number, skin?: Skin) {
+    this.material = makeSlimeMaterial(skin?.color ?? color);
+    if (skin?.mat) this.material.setValues(skin.mat);
     this.mc = new MarchingCubes(RES, this.material, false, false, 24000);
     this.mc.isolation = ISO;
     this.mc.castShadow = true;
@@ -93,11 +100,22 @@ export class SlimeSurface {
     this.eyeL = mkEye(); this.eyeR = mkEye();
     scene.add(this.eyes);
     for (let i = 0; i < N; i++) this.radii[i] = 0.84 + Math.random() * 0.32;
-    // tiny air bubbles suspended in the goo
-    for (let i = 0; i < 7; i++) {
-      const mesh = new THREE.Mesh(eyeGeo, bubbleMat);
+    // bits suspended in the goo: air bubbles by default, or the skin's seeds / chips / pearls / stars
+    const bits = skin?.bits;
+    const bitMat = bits ? new THREE.MeshStandardMaterial({ color: bits.color, roughness: 0.4, emissive: bits.emissive ?? 0, emissiveIntensity: bits.emissive ? 1.2 : 0 }) : bubbleMat;
+    const geo = bits?.shape === 'chip' ? chipGeo : bits?.shape === 'star' ? starGeo : eyeGeo;
+    const [d0, d1] = bits?.depth ?? [0.35, 0.7];
+    for (let i = 0; i < (bits?.n ?? 7); i++) {
+      const mesh = new THREE.Mesh(geo, bitMat);
+      mesh.rotation.set(Math.random() * 6, Math.random() * 6, 0);
       scene.add(mesh);
-      this.bubbles.push({ mesh, node: (i * 5 + 3) % N, k: 0.35 + Math.random() * 0.35, ph: Math.random() * 6.28, r: 0.025 + Math.random() * 0.04 });
+      const [a, b] = bits?.size ?? [0.025, 0.065];
+      this.bubbles.push({ mesh, node: (i * 5 + 3) % N, k: d0 + Math.random() * (d1 - d0), ph: Math.random() * 6.28, r: a + Math.random() * (b - a) });
+    }
+    if (skin?.yolk) {
+      this.yolk = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 16), new THREE.MeshStandardMaterial({ color: skin.yolk.color, roughness: 0.25, emissive: skin.yolk.color, emissiveIntensity: 0.15 }));
+      this.yolkSize = skin.yolk.size;
+      scene.add(this.yolk);
     }
   }
 
@@ -106,6 +124,7 @@ export class SlimeSurface {
     this.mc.visible = body || extra.length > 0;
     this.eyes.visible = body;
     for (const b of this.bubbles) b.mesh.visible = body;
+    if (this.yolk) this.yolk.visible = body;
     if (!body) this.eyeInit = false;
     this.time += dt;
     (this.material.userData.uniforms as { uTime: { value: number } }).uTime.value = this.time;
@@ -185,11 +204,20 @@ export class SlimeSurface {
       );
       b.mesh.scale.setScalar(b.r * s.scale);
     }
+    if (this.yolk) {
+      // a yolk rides low in the middle, lagging a little behind the white
+      const t = new THREE.Vector3(s.com[0] - dx * rv * 0.15, s.com[1] + rv * 0.05, s.com[2] - dz * rv * 0.15);
+      this.yolkPos.lerp(t, this.yolk.visible && this.yolkPos.lengthSq() > 0 ? 1 - Math.exp(-dt * 8) : 1);
+      this.yolk.position.copy(this.yolkPos);
+      const r = this.yolkSize * s.scale;
+      this.yolk.scale.set(r, r * 0.72, r);
+    }
   }
 
   dispose(scene: THREE.Scene) {
     scene.remove(this.mc, this.eyes);
     for (const b of this.bubbles) scene.remove(b.mesh);
+    if (this.yolk) scene.remove(this.yolk);
     this.mc.geometry.dispose();
     this.material.dispose();
   }

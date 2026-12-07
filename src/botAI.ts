@@ -1,7 +1,7 @@
 import type { Slime } from './xpbd';
 
 /** High spots to lurk on (vanity counter, toilet rim). */
-const PERCHES: [number, number][] = [[10, 34.5], [12, 33.4], [20, 33.4], [22.5, 34.5], [16, 37.4], [-15.6, 32.2], [-12.4, 32.2]];
+import { PERCHES } from './arena';
 
 export type Persona = 'biter' | 'pouncer' | 'collector';
 export interface Pellet { x: number; y: number; z: number; alive: boolean }

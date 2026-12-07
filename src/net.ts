@@ -47,6 +47,8 @@ export class Net {
   status = '확인 중';
   isHost = true;
   others = 0;
+  /** Only players on the same map see each other. */
+  map = '';
   readonly since = Date.now();
   private hitSeq = 0;
   private hits: Hit[] = [];
@@ -93,7 +95,7 @@ export class Net {
     if (!room) return;
     const all = room.peers().filter((p) => p.kind === 'viewer');
     const me = all.find((p) => p.sameTab);
-    const others = all.filter((p) => !p.sameTab && p.presence && p.presence.v === 1);
+    const others = all.filter((p) => !p.sameTab && p.presence && p.presence.v === 1 && p.presence.map === this.map);
     this.others = others.length;
 
     // host = oldest page here (ties by peer label); it owns the bots
@@ -151,6 +153,7 @@ export class Net {
       this.hits = this.hits.filter((x) => this.clock - x.t < 4).slice(-12);
       room.presence({
         v: 1,
+        map: this.map,
         since: this.since,
         s: this.h.locals().map(encode),
         pg: this.h.pelletGens,

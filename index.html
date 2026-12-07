@@ -38,20 +38,65 @@
   #stick { position: fixed; width: 0; height: 0; pointer-events: none; display: none; }
   #stick .ring { position: absolute; width: 90px; height: 90px; left: -45px; top: -45px; border-radius: 50%; border: 2px solid rgba(255,255,255,.35); }
   #stick .dot { position: absolute; width: 26px; height: 26px; left: -13px; top: -13px; border-radius: 50%; background: rgba(255,255,255,.6); }
+  .menuWide { width: 100%; margin-bottom: 8px; padding: 9px; border: 0; border-radius: 10px; background: #ffd23f; color: #222; font: 700 14px system-ui, sans-serif; }
+
+  /* lobby: your slime close-up behind, a sheet with map + skin pickers in front */
+  #lobby { position: fixed; inset: 0; display: none; flex-direction: column; justify-content: space-between; pointer-events: none; }
+  body.lobby #lobby { display: flex; }
+  body.lobby #hud, body.lobby #rank, body.lobby #menuBtn, body.lobby #menu, body.lobby #toast { display: none; }
+  .logo { margin: calc(env(safe-area-inset-top) + 18px) auto 0; font: 900 34px/1 system-ui, "Apple SD Gothic Neo", sans-serif; letter-spacing: -1px;
+    color: #fff; text-shadow: 0 3px 0 #2a7fd6, 0 6px 14px rgba(0,0,0,.35); display: flex; gap: 8px; align-items: baseline; }
+  .logo span { font-size: 22px; color: #ffd23f; text-shadow: 0 2px 0 #b8860b, 0 5px 12px rgba(0,0,0,.35); }
+  .sheet { pointer-events: auto; max-height: 56vh; overflow-y: auto; margin: 0 auto; width: min(100%, 560px); box-sizing: border-box;
+    padding: 14px 16px calc(env(safe-area-inset-bottom) + 14px); border-radius: 22px 22px 0 0; background: rgba(14,18,26,.88);
+    backdrop-filter: blur(10px); box-shadow: 0 -8px 30px rgba(0,0,0,.35); }
+  .sheet h2 { margin: 12px 2px 8px; font-size: 13px; font-weight: 800; color: #9fb0c4; letter-spacing: .5px; }
+  .row { display: flex; gap: 10px; align-items: center; }
+  #lobName { flex: 1; min-width: 0; padding: 10px 12px; border-radius: 12px; border: 1px solid rgba(255,255,255,.14); background: rgba(255,255,255,.07);
+    color: #fff; font: 700 15px system-ui, sans-serif; }
+  .skinTag { font-size: 13px; color: #9fb0c4; white-space: nowrap; } .skinTag b { color: #ffd23f; }
+  #mapList { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .mapCard { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 10px 6px; border-radius: 14px; border: 2px solid transparent;
+    background: rgba(255,255,255,.07); color: #eef2f7; font: inherit; cursor: pointer; text-align: center; }
+  .mapCard .emo { font-size: 28px; line-height: 1.1; }
+  .mapCard b { font-size: 14px; }
+  .mapCard small { font-size: 10.5px; color: #9fb0c4; line-height: 1.25; }
+  .mapCard.on { border-color: #ffd23f; background: rgba(255,210,63,.14); }
+  #skinList { display: grid; grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); gap: 9px; }
+  .skin { aspect-ratio: 1; border-radius: 50%; border: 3px solid rgba(255,255,255,.12); cursor: pointer; padding: 0;
+    box-shadow: inset 0 -6px 10px rgba(0,0,0,.18), inset 0 4px 8px rgba(255,255,255,.35); }
+  .skin.on { border-color: #ffd23f; transform: scale(1.08); }
+  #playBtn { display: block; width: 100%; margin-top: 16px; padding: 15px; border: 0; border-radius: 16px; cursor: pointer;
+    background: linear-gradient(#8dff7a, #2fcf5a); color: #0b3a16; font: 900 19px system-ui, sans-serif; box-shadow: 0 5px 0 #1f9a40; }
+  #playBtn:active { transform: translateY(3px); box-shadow: 0 2px 0 #1f9a40; }
 </style>
 </head>
-<body>
+<body class="lobby">
 <div id="hud"></div>
 <div id="toast"></div>
 <ol id="rank"></ol>
 <button id="menuBtn" aria-label="튜닝">☰</button>
 <div id="menu">
-  <label>이름<input id="nick" type="text" maxlength="12" autocomplete="off" /></label>
+  <button id="lobbyBtn" class="menuWide">🏠 로비로</button>
   <label>점성 <span id="vViscosity"></span><input id="viscosity" type="range" min="0" max="1" step="0.01" /></label>
   <label>모이는 힘 <span id="vGather"></span><input id="gather" type="range" min="0" max="1" step="0.01" /></label>
   <label>모서리 버팀 <span id="vEdgeHold"></span><input id="edgeHold" type="range" min="0" max="1" step="0.01" /></label>
 </div>
 <div id="stick"><div class="ring"></div><div class="dot"></div></div>
+<div id="lobby">
+  <h1 class="logo">말랑<span>서바이벌</span></h1>
+  <div class="sheet">
+    <div class="row">
+      <input id="lobName" type="text" maxlength="12" autocomplete="off" aria-label="이름" />
+      <div class="skinTag">스킨 · <b id="skinName"></b></div>
+    </div>
+    <h2>맵</h2>
+    <div id="mapList"></div>
+    <h2>스킨</h2>
+    <div id="skinList"></div>
+    <button id="playBtn">▶ 시작하기</button>
+  </div>
+</div>
 <script type="module" src="/src/main.ts"></script>
 </body>
 </html>

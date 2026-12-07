@@ -67,6 +67,8 @@ export class Slime {
   transitT = 0;
   /** Seconds left of a deliberate launch (trampoline, geyser): the rise speed limit is lifted meanwhile. */
   launchT = 0;
+  /** 0..1: how much of the body is afloat in water (set by the map each step): steering works while swimming. */
+  swim = 0;
   /** Not drawn (inside a pipe). */
   hidden = false;
   id = '';
@@ -112,7 +114,7 @@ export class Slime {
       const d = Math.hypot(this.x[a] - this.x[b], this.x[a + 1] - this.x[b + 1], this.x[a + 2] - this.x[b + 2]);
       this.rest[k] = this.orig[k] = d;
     }
-    this.alive = true; this.hidden = false; this.transitT = 0; this.launchT = 0; this.released = false; this.overhang = false; this.descendT = 0; this.hurtT = 0.8;
+    this.alive = true; this.hidden = false; this.transitT = 0; this.launchT = 0; this.swim = 0; this.released = false; this.overhang = false; this.descendT = 0; this.hurtT = 0.8;
     this.computeCOM();
   }
 
@@ -233,17 +235,17 @@ export class Slime {
     const [cx, cy, cz] = this.com;
     const dx = this.dirX, dz = this.dirZ;
     const R = 0.55 * this.scale;
-    const steer = this.overhang ? 0 : this.inS;
+    const steer = this.overhang && this.swim < 0.5 ? 0 : this.inS;
     // going up a ramp the goo digs in harder (enough to beat the slide back down)
-    const traction = 140 * steer * Math.pow(this.scale, -0.8) * (this.grade > 0 ? 1 + 4 * this.grade : 1);
-    const sizeSpeed = Math.pow(this.scale, -0.75); // small ones zip, big ones lumber
+    const traction = 190 * steer * Math.pow(this.scale, -0.8) * (this.grade > 0 ? 1 + 4 * this.grade : 1);
+    const sizeSpeed = Math.pow(this.scale, -0.55); // small ones zip, big ones lumber
     const tension = this.overhang ? 0 : lerp(0.6, 7, tune.gather);
-    const airCtl = this.groundedCount === 0 ? 0.12 : 1;
+    const airCtl = this.groundedCount === 0 ? (this.swim > 0.5 ? 0.55 : 0.12) : 1;
     // traction fades out as forward speed approaches the cap (no runaway rolling)
     const vAlong = this.comV[0] * dx + this.comV[2] * dz;
     // ramps: crawling up is slow, oozing down is fast
     const slopeK = this.grade > 0 ? 1 / (1 + 1.2 * this.grade) : 1 - 2.5 * this.grade;
-    const vMax = (1.0 + 4.2 * steer) * sizeSpeed * slopeK;
+    const vMax = (1.4 + 6.8 * steer) * sizeSpeed * slopeK * (this.swim > 0.5 ? 0.6 : 1);
     const capF = Math.max(0, 1 - vAlong / vMax);
     // viscous floor drag on the whole body, proportional to how much of it is on the floor
     const drag = 1 - Math.exp(-(this.released ? 0 : 2.4 * this.floorFric * this.scale * Math.min(1, this.groundedRatio * 2.2)) * h);
