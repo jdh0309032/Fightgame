@@ -50,9 +50,9 @@ export function flowFromSlime(from: Slime, to: Slime, mass: number, whole: boole
   const r0 = whole ? rv : rv * Math.min(0.85, 0.45 + (mass / from.mass) * 0.8);
   const drops: Drop[] = pick.map((n, k) => {
     const [sx, sy, sz] = nodePos(from, n);
-    return { sx, sy, sz, r0, node: eaterNodes[k % 6], delay: whole ? k * 0.035 : k * 0.05 };
+    return { sx, sy, sz, r0, node: eaterNodes[k % 6], delay: whole ? k * 0.015 : k * 0.03 };
   });
-  flows.push({ from, to, drops, t: 0, travel: whole ? 0.5 : 0.45, massPerDrop: mass / count, arrived: 0 });
+  flows.push({ from, to, drops, t: 0, travel: whole ? 0.3 : 0.32, massPerDrop: mass / count, arrived: 0 });
 }
 
 export function flowFromPoint(x: number, y: number, z: number, r: number, to: Slime, mass: number) {

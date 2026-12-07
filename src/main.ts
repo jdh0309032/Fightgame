@@ -27,20 +27,24 @@ document.body.prepend(renderer.domElement);
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x141a24);
-scene.fog = new THREE.Fog(0x141a24, 38, 85);
+scene.fog = new THREE.Fog(0x141a24, 55, 120);
 const pmrem = new THREE.PMREMGenerator(renderer);
 scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
 scene.environmentIntensity = 0.7;
 
 scene.add(new THREE.HemisphereLight(0xcfe4ff, 0x30283a, 0.8));
 const sun = new THREE.DirectionalLight(0xffffff, 2.2);
-sun.position.set(-10, 30, -14);
-sun.target.position.set(0, 0, -4);
+sun.position.set(-14, 36, -16);
+sun.target.position.set(0, 0, 0);
 sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
-Object.assign(sun.shadow.camera, { left: -22, right: 22, top: 30, bottom: -30, near: 1, far: 80 });
+Object.assign(sun.shadow.camera, { left: -32, right: 32, top: 38, bottom: -38, near: 1, far: 100 });
 sun.shadow.bias = -0.0005;
 scene.add(sun, sun.target);
+// warm ceiling lamp over the middle of the bathroom
+const lamp = new THREE.PointLight(0xffe2b8, 70, 60, 1.6);
+lamp.position.set(0, 16, 4);
+scene.add(lamp);
 
 buildArenaMeshes(scene);
 const gimmicks = new Gimmicks(scene);
@@ -234,7 +238,7 @@ function updateCamera(dt: number, snap = false) {
   let tx = camTarget.x, ty = camTarget.y, tz = camTarget.z;
   if (player.alive) {
     tx = player.com[0] * 0.6; // lean toward arena centre so both sides stay visible
-    ty = player.com[1]; tz = Math.max(player.com[2], -11); // don't frame the void past the near wall
+    ty = player.com[1]; tz = Math.max(player.com[2], -18); // don't frame the void past the near wall
   }
   const k = snap ? 1 : 1 - Math.exp(-dt * 3.5);
   camTarget.x += (tx - camTarget.x) * k;

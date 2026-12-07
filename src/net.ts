@@ -216,10 +216,10 @@ export class Net {
 
 function encode(s: Slime) {
   const o: Record<string, unknown> = {
-    i: s.id, n: s.name, c: s.color, a: s.alive && s.transitT <= 0 ? 1 : 0,
+    i: s.id, n: s.name, c: s.color, a: s.alive && !s.hidden ? 1 : 0,
     m: Math.round(s.targetMass * 1000), h: q(s.heading % (Math.PI * 2)), r: q(s.respawnT),
   };
-  if (s.alive && s.transitT <= 0) {
+  if (s.alive && !s.hidden) {
     const xs = new Array(N * 3);
     for (let k = 0; k < N * 3; k++) xs[k] = q(s.x[k]);
     o.x = xs;

@@ -95,6 +95,15 @@ export function resolveCombat(slimes: Slime[], dt: number, out: CombatEvent[]) {
       const key = a.id + ':' + b.id;
       if (pairCooldown.has(key)) continue;
 
+      // 0) engulfed: one body is sitting right inside the other -> the bigger one just swallows it
+      const hd = Math.hypot(a.com[0] - b.com[0], a.com[2] - b.com[2]);
+      const big0 = a.mass >= b.mass ? a : b, small0 = big0 === a ? b : a;
+      if (hd < big0.radius * 0.6 && Math.abs(a.com[1] - b.com[1]) < big0.radius && big0.mass > small0.mass * 1.1) {
+        take(big0, small0, small0.mass, 'swallow', out);
+        pairCooldown.set(key, 0.5);
+        continue;
+      }
+
       // 1) pounce from above
       const top = isPouncing(a, b) ? a : isPouncing(b, a) ? b : null;
       if (top) {

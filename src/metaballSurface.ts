@@ -99,7 +99,7 @@ export class SlimeSurface {
   }
 
   update(s: Slime, dt: number, extra: Ball[] = []) {
-    const body = s.alive && s.transitT <= 0;
+    const body = s.alive && !s.hidden;
     this.mc.visible = body || extra.length > 0;
     this.eyes.visible = body;
     for (const b of this.bubbles) b.mesh.visible = body;

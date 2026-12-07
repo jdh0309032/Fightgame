@@ -65,6 +65,8 @@ export class Slime {
   respawnT = 0;
   /** Inside a pipe (gimmick): not simulated or drawn until it pops out. */
   transitT = 0;
+  /** Not drawn (inside a pipe). */
+  hidden = false;
   id = '';
   /** Driven by another client's broadcast; we only render it and collide against it. */
   remote = false;
@@ -108,7 +110,7 @@ export class Slime {
       const d = Math.hypot(this.x[a] - this.x[b], this.x[a + 1] - this.x[b + 1], this.x[a + 2] - this.x[b + 2]);
       this.rest[k] = this.orig[k] = d;
     }
-    this.alive = true; this.released = false; this.overhang = false; this.descendT = 0; this.hurtT = 0.8;
+    this.alive = true; this.hidden = false; this.transitT = 0; this.released = false; this.overhang = false; this.descendT = 0; this.hurtT = 0.8;
     this.computeCOM();
   }
 
@@ -172,7 +174,7 @@ export class Slime {
   /** Per-frame: heading, edge state, plasticity, mass easing. */
   preFrame(dt: number) {
     if (Math.abs(this.targetMass - this.mass) > 1e-4) {
-      this.setMass(this.mass + (this.targetMass - this.mass) * Math.min(1, dt * 7));
+      this.setMass(this.mass + (this.targetMass - this.mass) * Math.min(1, dt * 10));
     }
     this.hurtT = Math.max(0, this.hurtT - dt);
     this.computeCOM();
@@ -230,14 +232,15 @@ export class Slime {
     const dx = this.dirX, dz = this.dirZ;
     const R = 0.55 * this.scale;
     const steer = this.overhang ? 0 : this.inS;
-    const traction = 140 * steer * Math.pow(this.scale, -0.8);
+    // going up a ramp the goo digs in harder (enough to beat the slide back down)
+    const traction = 140 * steer * Math.pow(this.scale, -0.8) * (this.grade > 0 ? 1 + 4 * this.grade : 1);
     const sizeSpeed = Math.pow(this.scale, -0.75); // small ones zip, big ones lumber
     const tension = this.overhang ? 0 : lerp(0.6, 7, tune.gather);
     const airCtl = this.groundedCount === 0 ? 0.12 : 1;
     // traction fades out as forward speed approaches the cap (no runaway rolling)
     const vAlong = this.comV[0] * dx + this.comV[2] * dz;
     // ramps: crawling up is slow, oozing down is fast
-    const slopeK = this.grade > 0 ? 1 / (1 + 4 * this.grade) : 1 - 2.5 * this.grade;
+    const slopeK = this.grade > 0 ? 1 / (1 + 1.2 * this.grade) : 1 - 2.5 * this.grade;
     const vMax = (1.0 + 4.2 * steer) * sizeSpeed * slopeK;
     const capF = Math.max(0, 1 - vAlong / vMax);
     // viscous floor drag on the whole body, proportional to how much of it is on the floor
