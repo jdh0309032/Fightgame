@@ -154,7 +154,7 @@ export class Slime {
 
     // plastic creep + slow recovery toward the round shape
     const plastic = lerp(5, 1.4, tune.viscosity);
-    const recover = lerp(0.05, 0.7, tune.gather) * (this.inS > 0.1 ? 0.4 : 1);
+    const recover = lerp(0.1, 1.2, tune.gather) * (this.inS > 0.1 ? 0.4 : 1);
     for (let k = 0; k < NPAIRS; k++) {
       const a = PI[k] * 3, b = PJ[k] * 3;
       const d = Math.hypot(this.x[a] - this.x[b], this.x[a + 1] - this.x[b + 1], this.x[a + 2] - this.x[b + 2]);
@@ -187,7 +187,11 @@ export class Slime {
     let ytop = -Infinity;
     for (let i = 0; i < N; i++) ytop = Math.max(ytop, this.x[i * 3 + 1]);
     const pile = Math.max(0, ytop - (this.minY + this.nodeR));
-    const spread = 34 * pile / this.scale;
+    // at rest it only slumps a little; while moving, the spreading pressure is almost gone
+    const spread = lerp(9, 2, steer) * pile / this.scale;
+    // moving: the body bunches up toward a point just ahead of the centre (teardrop leaning forward)
+    const bunch = this.overhang ? 0 : 24 * steer;
+    const gpx = cx + dx * R * 0.7, gpy = cy + R * 0.45, gpz = cz + dz * R * 0.7;
     // hanging load: nodes off the lip drag the grounded part outward through the body
     let hx = 0, hz = 0, gxs = 0, gzs = 0, hang = 0;
     if (this.unsupported && this.groundedCount > 0) {
@@ -211,6 +215,11 @@ export class Slime {
         const w = (0.12 + 0.88 * front) * low * traction * airCtl * capF;
         ax += dx * w; az += dz * w;
         if (this.wall[i] && front > 0.3) ay += 30 * steer; // creep up walls/steps
+      }
+      if (bunch > 0) {
+        ax += (gpx - this.x[o]) * bunch;
+        az += (gpz - this.x[o + 2]) * bunch;
+        ay += Math.max(0, gpy - this.x[o + 1]) * bunch * 1.4;
       }
       if (this.grounded[i] && hang > 0) { ax += hx * hang; az += hz * hang; ay -= hang * 0.3; }
       if (this.grounded[i] && !this.overhang) {

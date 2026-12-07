@@ -5,6 +5,7 @@ import { Slime, stepPhysics, tune, N, BASE_MASS, RESPAWN_MASS, MIN_MASS } from '
 import { SlimeSurface, makeSlimeMaterial } from './metaballSurface';
 import { resolveCombat, resetCombat, type CombatEvent } from './combatRules';
 import { Bot, type Pellet } from './botAI';
+import { flowFromPoint, updateFlows, ballsFor, resetFlows, type Ball } from './absorb';
 
 const ROUND_TIME = 75;
 const RESPAWN_DELAY = 1.8;
@@ -90,6 +91,7 @@ function spawnSlime(s: Slime, idx: number, mass: number) {
 function resetRound() {
   timeLeft = ROUND_TIME; over = false; acc = 0;
   resetCombat();
+  resetFlows();
   slimes.forEach((s, i) => spawnSlime(s, i, BASE_MASS));
   pellets.forEach(placePellet);
   camTarget.copy(new THREE.Vector3(player.com[0], player.com[1], player.com[2]));
@@ -232,7 +234,7 @@ function fixedStep(dt: number) {
           for (let n = 0; n < N; n++) {
             const o = n * 3;
             if ((s.x[o] - p.x) ** 2 + (s.x[o + 1] - p.y) ** 2 + (s.x[o + 2] - p.z) ** 2 < r * r) {
-              p.alive = false; p.t = 3 + Math.random() * 4; s.targetMass += PELLET_MASS; break;
+              p.alive = false; p.t = 3 + Math.random() * 4; flowFromPoint(p.x, p.y, p.z, 0.24, s, PELLET_MASS); break;
             }
           }
         }
@@ -245,6 +247,7 @@ function fixedStep(dt: number) {
       }
     }
   }
+  updateFlows(dt);
   for (const p of pellets) if (!p.alive) { p.t -= dt; if (p.t <= 0) placePellet(p); }
 
   if (!over) {
@@ -253,6 +256,7 @@ function fixedStep(dt: number) {
   }
 }
 
+const extraBalls: Ball[] = [];
 let last = performance.now();
 let clock = 0;
 function frame(now: number) {
@@ -264,7 +268,7 @@ function frame(now: number) {
   while (acc >= FIXED_DT && steps < 3) { fixedStep(FIXED_DT); acc -= FIXED_DT; steps++; }
   if (steps === 3) acc = 0;
 
-  for (let i = 0; i < slimes.length; i++) surfaces[i].update(slimes[i], dt);
+  for (let i = 0; i < slimes.length; i++) surfaces[i].update(slimes[i], dt, ballsFor(slimes[i], extraBalls));
   for (const p of pellets) {
     p.mesh.visible = p.alive;
     if (p.alive) {

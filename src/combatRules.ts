@@ -1,11 +1,12 @@
 import { N, MIN_MASS, type Slime } from './xpbd';
+import { flowFromSlime } from './absorb';
 
 export type CombatKind = 'pounce' | 'swallow' | 'bite' | 'bump';
 export interface CombatEvent { kind: CombatKind; winner: Slime; loser: Slime; amount: number; killed: boolean }
 
 const FRONT_COS = Math.cos(Math.PI / 4); // ±45°
 const BITE_SHARE = 0.25;
-const BITE_COOLDOWN = 0.8;
+const BITE_COOLDOWN = 1.3;
 const pairCooldown = new Map<string, number>();
 
 export function resetCombat() { pairCooldown.clear(); }
@@ -65,15 +66,13 @@ function shove(a: Slime, b: Slime, strength: number) {
 }
 
 function take(winner: Slime, loser: Slime, amount: number, kind: CombatKind, out: CombatEvent[]) {
-  const whole = amount >= loser.mass - 1e-6 || loser.mass - amount < MIN_MASS;
-  const got = whole ? loser.mass : amount;
-  winner.targetMass += got;
-  if (whole) {
-    loser.alive = false;
-  } else {
-    loser.setMass(loser.mass - got);
-    loser.targetMass = loser.mass;
-  }
+  const have = Math.min(loser.mass, loser.targetMass);
+  const whole = amount >= have - 1e-6 || have - amount < MIN_MASS;
+  const got = whole ? have : amount;
+  // mass travels as strands of goo; the eater grows as each blob arrives, the victim shrinks smoothly
+  flowFromSlime(loser, winner, got, whole);
+  if (whole) loser.alive = false;
+  else loser.targetMass = have - got;
   out.push({ kind, winner, loser, amount: got, killed: whole });
 }
 
