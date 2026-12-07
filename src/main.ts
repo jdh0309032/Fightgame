@@ -277,7 +277,7 @@ function updateHud(dt: number) {
     ? `<span class="ok">${myRank}위</span>`
     : `<span class="dead">먹힘 · ${player.respawnT.toFixed(1)}s</span>`;
   const who = net.room ? (net.online ? `👥 ${net.others + 1}명` : '연결 중…') : '혼자';
-  hudEl.innerHTML = `크기 ${sizeOf(player).toFixed(2)} · ${state} · <span class="net">${who}</span>`;
+  hudEl.innerHTML = `${vol(sizeOf(player))} · ${state} · <span class="net">${who}</span>`;
   // names come from other players: text only
   while (rankEl.children.length < order.length) {
     const li = document.createElement('li');
@@ -292,10 +292,18 @@ function updateHud(dt: number) {
     b.textContent = String(i + 1);
     dot.style.background = hex(s.color);
     span.textContent = s.name;
-    em.textContent = sizeOf(s).toFixed(2);
+    em.textContent = vol(sizeOf(s));
   });
 }
 
+/** Size as goo volume: mass 1 = 250 ml; switches to litres from 1 L. */
+const ML_PER_MASS = 250;
+function vol(m: number) {
+  const ml = m * ML_PER_MASS;
+  if (ml < 1000) return `${Math.round(ml)} ml`;
+  const l = ml / 1000;
+  return `${l < 10 ? l.toFixed(2) : l.toFixed(1)} L`;
+}
 const hex = (c: number) => '#' + c.toString(16).padStart(6, '0');
 const sizeOf = (s: Slime) => (s.alive ? s.targetMass : 0);
 /** Live ranking: biggest right now first; ties (e.g. both respawning) broken by best size this round. */
