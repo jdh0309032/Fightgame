@@ -42,6 +42,8 @@ const num = (v: unknown, lo: number, hi: number, d = 0) =>
 export class Net {
   room: RoomNs | null = null;
   online = false;
+  /** Why we're solo, for the HUD: '' when fine. */
+  status = '확인 중';
   isHost = true;
   others = 0;
   readonly since = Date.now();
@@ -57,13 +59,14 @@ export class Net {
 
   async start() {
     const c = (window as unknown as { claude?: { use?: (n: string) => Promise<unknown> } }).claude;
-    if (!c?.use) return;
+    if (!c?.use) { this.status = 'claude.ai 밖'; return; }
     let room: RoomNs | null = null;
     try { room = (await c.use('room')) as RoomNs | null; } catch { room = null; }
-    if (!room) return;
+    if (!room) { this.status = '멀티 미지원 화면'; return; }
     this.room = room;
-    room.onConnection((ok) => { this.online = ok; }, () => {});
-    room.onPeers(() => {}, () => { this.room = null; this.online = false; this.dropAll(); });
+    this.status = '';
+    room.onConnection((ok) => { this.online = ok; }, (e) => { this.status = '연결 거부 ' + ((e as { code?: string })?.code ?? ''); });
+    room.onPeers(() => {}, (e) => { this.status = '끊김 ' + (e?.code ?? ''); this.room = null; this.online = false; this.dropAll(); });
   }
 
   /** Our slime lost mass to a remote winner: tell its owner. */
@@ -141,7 +144,7 @@ export class Net {
         s: this.h.locals().map(encode),
         pg: this.h.pelletGens,
         h: this.hits.map((x) => [x.seq, x.from, x.to, Math.round(x.amt * 1000), x.whole ? 1 : 0]),
-      }).catch(() => {});
+      }).catch((e: { code?: string }) => { this.status = '전송 실패 ' + (e?.code ?? ''); });
     }
   }
 

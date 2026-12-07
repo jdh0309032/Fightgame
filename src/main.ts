@@ -276,7 +276,7 @@ function updateHud(dt: number) {
   const state = player.alive
     ? `<span class="ok">${myRank}위</span>`
     : `<span class="dead">먹힘 · ${player.respawnT.toFixed(1)}s</span>`;
-  const who = net.room ? (net.online ? `👥 ${net.others + 1}명` : '연결 중…') : '혼자';
+  const who = net.room ? (net.online ? `👥 ${net.others + 1}명` : '연결 중…') + (net.status ? ` · ${net.status}` : '') : `혼자 (${net.status})`;
   hudEl.innerHTML = `${vol(sizeOf(player))} · ${state} · <span class="net">${who}</span>`;
   // names come from other players: text only
   while (rankEl.children.length < order.length) {
