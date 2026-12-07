@@ -1,4 +1,4 @@
-import { N, type Slime } from './xpbd';
+import { N, MAX_MASS, type Slime } from './xpbd';
 
 /**
  * Absorption: mass doesn't teleport. Blobs peel off the victim (or a pellet),
@@ -71,7 +71,7 @@ export function updateFlows(dt: number) {
       const u = (fl.t - d.delay) / fl.travel;
       if (u >= 1) {
         done++;
-        if (u - dt / fl.travel < 1 && fl.to.alive) fl.to.targetMass += fl.massPerDrop; // arrives exactly once
+        if (u - dt / fl.travel < 1 && fl.to.alive) fl.to.targetMass = Math.min(MAX_MASS, fl.to.targetMass + fl.massPerDrop); // arrives exactly once
       }
     }
     if (done === fl.drops.length || (!fl.to.alive && fl.t > 0.1)) flows.splice(f, 1);

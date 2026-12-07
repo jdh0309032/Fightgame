@@ -47,7 +47,7 @@ export class SlimeTrail {
 
   update(slimes: Slime[], dt: number) {
     for (const s of slimes) {
-      if (!s.alive || s.groundedRatio < 0.3) continue;
+      if (!s.alive || s.transitT > 0 || s.groundedRatio < 0.3) continue;
       const sp = Math.hypot(s.comV[0], s.comV[2]);
       let t = (this.timers.get(s) ?? 0) - dt * Math.min(1, sp / 1.2);
       if (t <= 0 && sp > 0.25) {

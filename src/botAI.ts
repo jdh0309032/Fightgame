@@ -1,5 +1,8 @@
 import type { Slime } from './xpbd';
 
+/** High spots to lurk on (vanity counter, toilet rim). */
+const PERCHES: [number, number][] = [[5.1, 12], [10.7, 12], [7.8, 9.7], [7.8, 15], [5.1, 15.2], [-8.8, 10], [-5.1, 10]];
+
 export type Persona = 'biter' | 'pouncer' | 'collector';
 export interface Pellet { x: number; y: number; z: number; alive: boolean }
 
@@ -79,7 +82,7 @@ export class Bot {
         if (p && Math.hypot(p.x - mx, p.z - mz) < 9) goTo(p.x, p.z, 0.7);
         else {
           if (!this.perch || Math.hypot(this.perch[0] - mx, this.perch[1] - mz) < 1.2 || Math.random() < 0.02) {
-            this.perch = [-10 + Math.random() * 20, -15 + Math.random() * 3.5]; // along the terrace lip
+            this.perch = PERCHES[Math.floor(Math.random() * PERCHES.length)]; // around the vanity top
           }
           goTo(this.perch[0], this.perch[1], 0.6);
         }

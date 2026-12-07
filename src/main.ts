@@ -1,13 +1,14 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { buildArenaMeshes, groundBelow, randomGroundPoint, FALL_Y, SPAWNS } from './arena';
-import { Slime, stepPhysics, tune, N, BASE_MASS, RESPAWN_MASS, MIN_MASS } from './xpbd';
+import { Slime, stepPhysics, tune, N, BASE_MASS, RESPAWN_MASS, MIN_MASS, MAX_MASS } from './xpbd';
 import { SlimeSurface, makeSlimeMaterial } from './metaballSurface';
 import { resolveCombat, resetCombat, type CombatEvent } from './combatRules';
 import { Bot, type Pellet } from './botAI';
 import { SlimeTrail } from './trail';
 import { flowFromPoint, flowFromSlime, updateFlows, ballsFor, resetFlows, type Ball } from './absorb';
 import { Net } from './net';
+import { Gimmicks } from './gimmicks';
 
 const RESPAWN_DELAY = 1.8;
 const FIXED_DT = 1 / 60;
@@ -42,6 +43,7 @@ sun.shadow.bias = -0.0005;
 scene.add(sun, sun.target);
 
 buildArenaMeshes(scene);
+const gimmicks = new Gimmicks(scene);
 const trail = new SlimeTrail(scene);
 
 const camera = new THREE.PerspectiveCamera(52, 1, 0.1, 200);
@@ -139,7 +141,7 @@ const net = new Net({
   onHit(from, to, amount, whole) {
     if (!to.alive) return;
     if (from) flowFromSlime(from, to, amount, whole);
-    else to.targetMass += amount;
+    else to.targetMass = Math.min(MAX_MASS, to.targetMass + amount);
   },
   pelletGens,
   onPelletGen: eatPellet,
@@ -232,7 +234,7 @@ function updateCamera(dt: number, snap = false) {
   let tx = camTarget.x, ty = camTarget.y, tz = camTarget.z;
   if (player.alive) {
     tx = player.com[0] * 0.6; // lean toward arena centre so both sides stay visible
-    ty = player.com[1]; tz = player.com[2];
+    ty = player.com[1]; tz = Math.max(player.com[2], -11); // don't frame the void past the near wall
   }
   const k = snap ? 1 : 1 - Math.exp(-dt * 3.5);
   camTarget.x += (tx - camTarget.x) * k;
@@ -246,6 +248,14 @@ function updateCamera(dt: number, snap = false) {
 
 // ---------- HUD ----------
 const hudEl = document.getElementById('hud')!;
+const toastEl = document.getElementById('toast')!;
+let toastTimer = 0;
+function toast(text: string) {
+  toastEl.textContent = text;
+  toastEl.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => toastEl.classList.remove('show'), 1600);
+}
 const rankEl = document.getElementById('rank')!;
 const nameEl = document.getElementById('nick') as HTMLInputElement;
 nameEl.value = myName;
@@ -320,6 +330,9 @@ function fixedStep(dt: number) {
   for (const s of slimes) if (s.remote && s.alive) s.applyRemote(dt, now);
 
   stepPhysics(slimes, dt);
+  gimmicks.update(dt, slimes, (s) => !s.remote);
+  for (const ev of gimmicks.events) if (ev.who === player || ev.text.startsWith('🚽')) toast(ev.text);
+  gimmicks.events.length = 0;
 
   events.length = 0;
   resolveCombat(slimes, dt, events);
@@ -332,6 +345,7 @@ function fixedStep(dt: number) {
   for (let i = 0; i < slimes.length; i++) {
     const s = slimes[i];
     if (s.remote) { if (s.alive) peak.set(s, Math.max(peak.get(s) ?? 0, s.targetMass)); continue; }
+    if (s.transitT > 0) continue; // riding a pipe
     if (s.alive) {
       peak.set(s, Math.max(peak.get(s) ?? 0, s.targetMass));
       if (s.com[1] < FALL_Y || s.mass < MIN_MASS * 0.999) knockOut(s);
@@ -382,6 +396,7 @@ function frame(now: number) {
     }
   }
   trail.update(slimes, dt);
+  gimmicks.render(dt);
   updateCamera(dt);
   updateHud(dt);
   renderer.render(scene, camera);
@@ -399,4 +414,4 @@ updateCamera(0, true);
 net.start();
 requestAnimationFrame(frame);
 
-if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__slime = { slimes, surfaces, camera, scene, net, player, pellets };
+if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__slime = { slimes, surfaces, camera, scene, net, player, pellets, gimmicks };

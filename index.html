@@ -13,6 +13,9 @@
   #hud { position: fixed; top: calc(env(safe-area-inset-top) + 10px); left: 50%; transform: translateX(-50%);
     padding: 6px 14px; border-radius: 999px; background: rgba(10,14,20,.55); backdrop-filter: blur(6px);
     font-size: 15px; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; pointer-events: none; }
+  #toast { position: fixed; top: calc(env(safe-area-inset-top) + 50px); left: 50%; transform: translate(-50%, -6px); padding: 6px 14px; border-radius: 999px;
+    background: rgba(20,30,45,.8); color: #fff; font-weight: 700; font-size: 15px; opacity: 0; transition: opacity .2s, transform .2s; pointer-events: none; white-space: nowrap; }
+  #toast.show { opacity: 1; transform: translate(-50%, 0); }
   #hud .dead { color: #ff7a7a; } #hud .net { opacity: .75; } #hud .ok { color: #8dffb0; }
   #rank { position: fixed; top: calc(env(safe-area-inset-top) + 52px); right: 10px; margin: 0; padding: 6px 8px; list-style: none;
     border-radius: 10px; background: rgba(10,14,20,.55); backdrop-filter: blur(6px); font-size: 13px; pointer-events: none;
@@ -39,6 +42,7 @@
 </head>
 <body>
 <div id="hud"></div>
+<div id="toast"></div>
 <ol id="rank"></ol>
 <button id="menuBtn" aria-label="튜닝">☰</button>
 <div id="menu">

@@ -1,8 +1,11 @@
 import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 
 /** What a surface is made of: drives friction and look. */
-export type Surface = 'paver' | 'stone' | 'mud' | 'slate' | 'ice' | 'moss' | 'wood' | 'rock' | 'wall';
-const FRICTION: Record<Surface, number> = { paver: 1, stone: 1, mud: 1.6, slate: 0.9, ice: 0.25, moss: 1.15, wood: 0.85, rock: 1.05, wall: 1 };
+export type Surface = 'tile' | 'wet' | 'mat' | 'porcelain' | 'water' | 'soap' | 'wood' | 'towel' | 'marble' | 'paper' | 'plastic' | 'wall';
+const FRICTION: Record<Surface, number> = {
+  tile: 0.9, wet: 0.22, mat: 1.5, porcelain: 0.55, water: 0.35, soap: 0.12, wood: 0.85, towel: 1.35, marble: 0.75, paper: 1.2, plastic: 0.6, wall: 1,
+};
 
 /** Solid block, optionally tilted around the X axis (ramps run along +z, downhill when a > 0). */
 export interface Block {
@@ -30,41 +33,69 @@ function ramp(x0: number, x1: number, z0: number, y0: number, z1: number, y1: nu
   const hz = Math.hypot(dz, dy) / 2 + 0.05;
   const hy = thick / 2;
   const tz = (z0 + z1) / 2, ty = (y0 + y1) / 2;
-  // centre = topCentre - R*(0,hy,0), R*(0,hy,0) = (0, hy*ca, hy*sa)
   blocks.push({ cx: (x0 + x1) / 2, cy: ty - hy * ca, cz: tz - hy * sa, hx: (x1 - x0) / 2, hy, hz, a, ca, sa, surf, fric: FRICTION[surf] });
 }
 
-// Layout: a walled arena, nothing to fall off. y up; +z is away from the camera.
-// floor zones (all at y = 0)
-box(-12, 12, -16, -4, 0, 'slate');
-box(-12, 0, -4, 6, 0, 'moss');
-box(0, 12, -4, 6, 0, 'ice');                      // slick rink
-box(-12, -3, 6, 16, 0, 'mud');                    // sticky bog
-box(-3, 12, 6, 16, 0, 'paver');
-// back terrace and the ways up to it
-box(-12, 12, -16, -11, 2.4, 'stone');             // terrace 2.4 high
-box(-11, -6, -11, -9.5, 1.8, 'stone');            // stairs: 0.6 per step (anyone can climb)
-box(-11, -6, -9.5, -8, 1.2, 'stone');
-box(-11, -6, -8, -6.5, 0.6, 'stone');
-box(-3, 3, -11, -8.4, 1.2, 'rock');               // two tall 1.2 ledges: big slimes only
-ramp(6, 11, -11, 2.4, -1, 0, 'wood', 3);          // long ramp: slow up, fast down
-// a mossy ridge to flow over and slide off
-ramp(-10, -2, 0.5, 0, 3, 0.9, 'moss', 2);
-box(-10, -2, 3, 5, 0.9, 'moss');
-ramp(-10, -2, 5, 0.9, 7.5, 0, 'moss', 2);
-// low rock ledges of different heights
-box(3, 6, 9, 11, 0.35, 'rock', -0.5);
-box(7.5, 10.5, 11.5, 14.5, 0.8, 'rock', -0.5);
-box(-6, -4, 11, 13, 0.55, 'rock', -0.5);
-// walls all round (too tall for anyone)
+// ---------------------------------------------------------------- the bathroom
+// y up; the camera sits at -z looking toward +z. Slimes are tiny: a toilet is a building.
+
+/** Inner room bounds (hard limit for every node). */
+export const ROOM = { x: 12, z: 16, y: 14 };
+
+/** Gimmick anchors, shared with gimmicks.ts. Rects are [x0, x1, z0, z1]. */
+export const TOILET = { bowl: [-8.2, -5.8, 8, 13] as const, waterY: 0.5, rimY: 1.8, pedal: [-3.7, -2.1, 12.4, 14.2] as const };
+export const SINK = { basin: [6.2, 9.4, 10.5, 14] as const, floorY: 2.2, drain: [7.8, 12.25] as const, outlet: [7.8, 8.2] as const };
+export const TUB = { inner: [4.3, 10.6, -14.6, -7.7] as const, floorY: 0.4, rimY: 2.2 };
+export const FLOOR_DRAIN = [-4, -9] as const;
+export const DRYER = { at: [-11.3, -14] as const, zone: [-8.2, 2.6, -15.6, -12.4] as const };
+export const TP_ROLL = { x0: -2, x1: 1.5, z: 3.8, r: 0.8 };
+
+// floor accents first: on ties the first block wins the floor contact
+box(-3, 2, -1.5, 1.5, 0.02, 'wet', -0.5);          // puddles: slick
+box(-11.4, -7.5, -3.5, 0.5, 0.02, 'wet', -0.5);
+box(1.5, 10.5, -5.6, -2.2, 0.08, 'mat', -0.5);      // bath mat: grippy
+box(-12, 12, -16, 16, 0, 'tile');
+
+// toilet: tank against the back wall, hollow bowl with a water floor (a trap for small slimes)
+box(-9.6, -4.4, 14.6, 16, 5.2, 'porcelain');
+box(-9.5, -8.2, 6.5, 14.6, TOILET.rimY, 'porcelain');
+box(-5.8, -4.5, 6.5, 14.6, TOILET.rimY, 'porcelain');
+box(-8.2, -5.8, 6.5, 8, TOILET.rimY, 'porcelain');
+box(-8.2, -5.8, 13, 14.6, TOILET.rimY, 'porcelain');
+box(-8.2, -5.8, 8, 13, TOILET.waterY, 'water');
+box(-4.4, -2.2, 8.5, 11.5, 0.9, 'wood');            // step stool up to the rim
+
+// vanity: marble counter with a sunken basin; a towel hangs down as a ramp
+box(4, 6.2, 9, 16, 3.2, 'marble');
+box(9.4, 12, 9, 16, 3.2, 'marble');
+box(6.2, 9.4, 9, 10.5, 3.2, 'marble');
+box(6.2, 9.4, 14, 16, 3.2, 'marble');
+box(6.2, 9.4, 10.5, 14, SINK.floorY, 'porcelain');
+ramp(4, 6.2, -0.5, 0, 9, 3.2, 'towel', 1.2);
+
+// bathtub with soapy foam inside; a wooden step to get in
+box(3, 4.3, -16, -6.4, TUB.rimY, 'porcelain');
+box(10.6, 12, -16, -6.4, TUB.rimY, 'porcelain');
+box(4.3, 10.6, -16, -14.6, TUB.rimY, 'porcelain');
+box(4.3, 10.6, -7.7, -6.4, TUB.rimY, 'porcelain');
+box(4.3, 10.6, -14.6, -7.7, TUB.floorY, 'soap');
+box(1, 3, -12, -9.5, 1.1, 'wood');
+
+// clutter
+box(-2.5, 0.5, -8, -6.5, 0.45, 'soap', -0.5);      // a dropped bar of soap
+box(TP_ROLL.x0, TP_ROLL.x1, TP_ROLL.z - 0.75, TP_ROLL.z + 0.75, TP_ROLL.r * 2, 'paper', -0.5); // toilet roll on its side
+
+box(-11.6, -8.2, -14.9, -13.1, 1.6, 'plastic', -0.5);  // hair dryer body (drawn in gimmicks.ts)
+
+// walls (the camera-side one is a low skirting so it doesn't hide the floor)
 box(-12.6, -12, -16.6, 16.6, 6, 'wall');
 box(12, 12.6, -16.6, 16.6, 6, 'wall');
-box(-12.6, 12.6, -16.6, -16, 6, 'wall');
-box(-12.6, 12.6, 16, 16.6, 4, 'wall');
+box(-12.6, 12.6, -16.6, -16, 1.2, 'wall');
+box(-12.6, 12.6, 16, 16.6, 9, 'wall');
 
 export const ARENA_BLOCKS: readonly Block[] = blocks;
 export const FALL_Y = -5;
-export const SPAWNS: [number, number][] = [[-8, -2], [3, 13], [-8, 14], [8, 2], [0, -14], [-6, -13], [4, -6], [-3, 9]];
+export const SPAWNS: [number, number][] = [[0, -10], [-3, -1], [6, 1], [-9, -6], [2, 8], [-9, 3], [10, 4], [-1, 11]];
 
 /** Push sphere (p[o..o+2], radius r) out of all blocks. Writes the most floor-like contact into out. */
 export function collideSphere(p: Float32Array, o: number, r: number, out: Contact): void {
@@ -128,7 +159,7 @@ export function randomGroundPoint(rng = Math.random): [number, number, number] {
   for (let k = 0; k < 200; k++) {
     const x = -11.3 + rng() * 22.6, z = -15.3 + rng() * 30.6;
     const y = groundBelow(x, z, 5);
-    if (y < -1) continue;
+    if (y < -1 || groundBelow(x, z) > y + 0.05) continue; // not under a tank or inside a wall
     const e = 0.5;
     if (groundBelow(x + e, z, y + 0.3) < y - 0.3 || groundBelow(x - e, z, y + 0.3) < y - 0.3) continue;
     if (groundBelow(x, z + e, y + 0.3) < y - 0.3 || groundBelow(x, z - e, y + 0.3) < y - 0.3) continue;
@@ -136,6 +167,7 @@ export function randomGroundPoint(rng = Math.random): [number, number, number] {
   }
   return [0, 0, 12];
 }
+
 
 
 // ---------------------------------------------------------------- visuals
@@ -155,124 +187,88 @@ function speckle(g: CanvasRenderingContext2D, S: number, rnd: () => number, n: n
   }
   g.globalAlpha = 1;
 }
+function tiles(g: CanvasRenderingContext2D, S: number, rnd: () => number, n: number, h: number, s: number, l: number, grout: string) {
+  g.fillStyle = grout; g.fillRect(0, 0, S, S);
+  const t = S / n;
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+    const gr = g.createLinearGradient(i * t, j * t, (i + 1) * t, (j + 1) * t);
+    gr.addColorStop(0, hsl(h, s, l + 4 + rnd() * 3)); gr.addColorStop(1, hsl(h, s, l - 3 + rnd() * 3));
+    g.fillStyle = gr; g.fillRect(i * t + 2, j * t + 2, t - 4, t - 4);
+  }
+}
+function bubbles(g: CanvasRenderingContext2D, S: number, rnd: () => number, n: number, rmax: number, a: number) {
+  g.strokeStyle = `rgba(255,255,255,${a})`; g.lineWidth = 1.5;
+  for (let i = 0; i < n; i++) {
+    const x = rnd() * S, y = rnd() * S, r = 2 + rnd() * rmax;
+    g.beginPath(); g.arc(x, y, r, 0, 7); g.stroke();
+    g.fillStyle = `rgba(255,255,255,${a * 0.8})`; g.beginPath(); g.arc(x - r * 0.35, y - r * 0.35, r * 0.25, 0, 7); g.fill();
+  }
+}
 
-const PAINT: Record<Surface | 'cliff', Painter> = {
-  paver(g, S, rnd) {
-    g.fillStyle = '#4a4740'; g.fillRect(0, 0, S, S);
-    const rows = 4, rh = S / rows;
-    for (let r = 0; r < rows; r++) {
-      let x = r % 2 ? -rh * 0.5 : 0;
-      while (x < S) {
-        const w = rh * (0.8 + rnd() * 0.7);
-        g.fillStyle = hsl(38 + rnd() * 14, 12 + rnd() * 8, 52 + rnd() * 12);
-        g.beginPath(); g.roundRect(x + 3, r * rh + 3, w - 6, rh - 6, 7); g.fill();
-        g.fillStyle = 'rgba(255,255,255,.08)'; g.fillRect(x + 6, r * rh + 5, w - 12, 4);
-        x += w;
-      }
-    }
-    speckle(g, S, rnd, 900, 40, 10, 45, 20, 1.6);
+const PAINT: Record<Surface, Painter> = {
+  tile(g, S, rnd) { tiles(g, S, rnd, 4, 200, 12, 86, '#9aa3ab'); speckle(g, S, rnd, 300, 200, 8, 80, 10, 1.2); },
+  wet(g, S, rnd) {
+    tiles(g, S, rnd, 4, 200, 14, 82, '#8c96a0');
+    g.fillStyle = 'rgba(120,180,230,.35)'; g.fillRect(0, 0, S, S);
+    g.strokeStyle = 'rgba(255,255,255,.6)'; g.lineWidth = 2;
+    for (let i = 0; i < 10; i++) { const x = rnd() * S, y = rnd() * S; g.beginPath(); g.ellipse(x, y, 8 + rnd() * 20, 3 + rnd() * 6, rnd() * 3, 0, 4); g.stroke(); }
   },
-  stone(g, S, rnd) {
-    g.fillStyle = '#6d7480'; g.fillRect(0, 0, S, S);
-    speckle(g, S, rnd, 1400, 215, 8, 46, 22, 2);
-    g.strokeStyle = 'rgba(30,34,40,.7)'; g.lineWidth = 2;
-    for (let c = 0; c < 5; c++) {
-      g.beginPath(); let x = rnd() * S, y = rnd() * S; g.moveTo(x, y);
-      for (let k = 0; k < 6; k++) { x += (rnd() - 0.5) * 50; y += (rnd() - 0.5) * 50; g.lineTo(x, y); }
-      g.stroke();
-    }
-    g.strokeStyle = 'rgba(20,22,28,.9)'; g.lineWidth = 4; g.strokeRect(2, 2, S - 4, S - 4);
-  },
-  mud(g, S, rnd) {
-    g.fillStyle = '#5b4330'; g.fillRect(0, 0, S, S);
-    speckle(g, S, rnd, 500, 26, 35, 30, 16, 9);
-    speckle(g, S, rnd, 1200, 30, 25, 38, 18, 2);
-    for (let i = 0; i < 9; i++) { // wet puddles
-      g.fillStyle = 'rgba(40,28,20,.55)';
-      g.beginPath(); g.ellipse(rnd() * S, rnd() * S, 10 + rnd() * 26, 5 + rnd() * 12, rnd() * 3, 0, Math.PI * 2); g.fill();
-    }
-  },
-  slate(g, S, rnd) {
-    g.fillStyle = '#20262f'; g.fillRect(0, 0, S, S);
-    const n = 2, t = S / n;
-    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
-      g.fillStyle = hsl(212, 14, 30 + rnd() * 8);
-      g.fillRect(i * t + 3, j * t + 3, t - 6, t - 6);
-    }
-    speckle(g, S, rnd, 700, 212, 10, 34, 14, 1.4);
-  },
-  ice(g, S, rnd) {
-    const gr = g.createLinearGradient(0, 0, S, S);
-    gr.addColorStop(0, '#9fd6ea'); gr.addColorStop(1, '#c9eef7');
+  mat(g, S, rnd) { g.fillStyle = '#3a9e95'; g.fillRect(0, 0, S, S); speckle(g, S, rnd, 3500, 172, 45, 42, 24, 2.2); },
+  porcelain(g, S) { const gr = g.createLinearGradient(0, 0, 0, S); gr.addColorStop(0, '#ffffff'); gr.addColorStop(1, '#e4e9ee'); g.fillStyle = gr; g.fillRect(0, 0, S, S); },
+  water(g, S, rnd) {
+    const gr = g.createRadialGradient(S / 2, S / 2, 4, S / 2, S / 2, S * 0.7);
+    gr.addColorStop(0, '#3b7fb8'); gr.addColorStop(1, '#8fd0f0');
     g.fillStyle = gr; g.fillRect(0, 0, S, S);
-    g.strokeStyle = 'rgba(255,255,255,.75)'; g.lineWidth = 1.5;
-    for (let i = 0; i < 26; i++) {
-      const x = rnd() * S, y = rnd() * S, l = 20 + rnd() * 60, a = rnd() * Math.PI;
-      g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l); g.stroke();
-    }
-    speckle(g, S, rnd, 200, 195, 50, 85, 10, 2);
+    g.strokeStyle = 'rgba(255,255,255,.45)'; g.lineWidth = 2;
+    for (let i = 0; i < 6; i++) { g.beginPath(); g.arc(S / 2, S / 2, 20 + i * 20 + rnd() * 6, rnd() * 6, rnd() * 6 + 2); g.stroke(); }
   },
-  moss(g, S, rnd) {
-    g.fillStyle = '#35512c'; g.fillRect(0, 0, S, S);
-    speckle(g, S, rnd, 2200, 100, 35, 34, 22, 2.4);
-    g.strokeStyle = 'rgba(150,200,90,.5)'; g.lineWidth = 1;
-    for (let i = 0; i < 400; i++) {
-      const x = rnd() * S, y = rnd() * S;
-      g.beginPath(); g.moveTo(x, y); g.lineTo(x + (rnd() - 0.5) * 4, y - 3 - rnd() * 5); g.stroke();
-    }
-  },
+  soap(g, S, rnd) { g.fillStyle = '#f3b6cf'; g.fillRect(0, 0, S, S); speckle(g, S, rnd, 600, 330, 60, 85, 10, 2); bubbles(g, S, rnd, 40, 14, 0.8); },
   wood(g, S, rnd) {
     const n = 4, w = S / n;
     for (let i = 0; i < n; i++) {
-      g.fillStyle = hsl(28, 38, 34 + rnd() * 10); g.fillRect(0, i * w, S, w);
-      g.strokeStyle = 'rgba(40,22,10,.35)'; g.lineWidth = 1;
+      g.fillStyle = hsl(30, 40, 42 + rnd() * 10); g.fillRect(0, i * w, S, w);
+      g.strokeStyle = 'rgba(60,30,10,.35)'; g.lineWidth = 1;
       for (let k = 0; k < 7; k++) {
         const y = i * w + rnd() * w;
         g.beginPath(); g.moveTo(0, y);
         for (let x = 0; x <= S; x += 16) g.lineTo(x, y + Math.sin(x * 0.05 + k) * 2);
         g.stroke();
       }
-      g.fillStyle = 'rgba(20,10,5,.8)'; g.fillRect(0, i * w, S, 3);
-      g.fillStyle = '#2a1a10'; g.beginPath(); g.arc(12, i * w + w / 2, 3, 0, 7); g.arc(S - 12, i * w + w / 2, 3, 0, 7); g.fill();
+      g.fillStyle = 'rgba(40,20,5,.6)'; g.fillRect(0, i * w, S, 2);
     }
   },
-  rock(g, S, rnd) {
-    g.fillStyle = '#5c5850'; g.fillRect(0, 0, S, S);
-    speckle(g, S, rnd, 300, 40, 8, 45, 24, 10);
-    speckle(g, S, rnd, 1500, 40, 6, 45, 25, 1.8);
+  towel(g, S, rnd) {
+    g.fillStyle = '#f2a541'; g.fillRect(0, 0, S, S);
+    g.fillStyle = '#fff3dc'; g.fillRect(0, S * 0.18, S, S * 0.08); g.fillRect(0, S * 0.74, S, S * 0.08);
+    speckle(g, S, rnd, 4000, 35, 60, 70, 30, 1.6);
   },
-  wall(g, S, rnd) {
-    g.fillStyle = '#2b2a2e'; g.fillRect(0, 0, S, S);
-    const rows = 5, rh = S / rows;
-    for (let r = 0; r < rows; r++) {
-      let x = r % 2 ? -rh : 0;
-      while (x < S) {
-        const w = rh * (1.6 + rnd() * 0.8);
-        g.fillStyle = hsl(30, 6, 34 + rnd() * 12);
-        g.fillRect(x + 2, r * rh + 2, w - 4, rh - 4);
-        x += w;
-      }
+  marble(g, S, rnd) {
+    g.fillStyle = '#eceae6'; g.fillRect(0, 0, S, S);
+    g.strokeStyle = 'rgba(120,120,130,.35)';
+    for (let c = 0; c < 9; c++) {
+      g.lineWidth = 0.5 + rnd() * 2;
+      g.beginPath(); let x = rnd() * S, y = rnd() * S; g.moveTo(x, y);
+      for (let k = 0; k < 10; k++) { x += (rnd() - 0.3) * 40; y += (rnd() - 0.5) * 30; g.lineTo(x, y); }
+      g.stroke();
     }
-    speckle(g, S, rnd, 900, 30, 6, 40, 20, 1.6);
   },
-  cliff(g, S, rnd) {
-    g.fillStyle = '#2c2a2e'; g.fillRect(0, 0, S, S);
-    for (let i = 0; i < 70; i++) {
-      g.fillStyle = hsl(260, 6, 16 + rnd() * 18); g.globalAlpha = 0.6;
-      g.fillRect(rnd() * S, 0, 2 + rnd() * 10, S);
-    }
-    g.globalAlpha = 1;
-    speckle(g, S, rnd, 900, 260, 6, 30, 20, 2);
-    const gr = g.createLinearGradient(0, 0, 0, 30);
-    gr.addColorStop(0, 'rgba(120,150,90,.6)'); gr.addColorStop(1, 'rgba(120,150,90,0)');
-    g.fillStyle = gr; g.fillRect(0, 0, S, 30); // moss lip along the top edge
+  paper(g, S, rnd) {
+    g.fillStyle = '#fbfbf7'; g.fillRect(0, 0, S, S);
+    g.fillStyle = 'rgba(0,0,0,.06)';
+    for (let i = 0; i < S; i += 16) for (let j = 0; j < S; j += 16) { g.beginPath(); g.arc(i + 8, j + 8, 2.5, 0, 7); g.fill(); }
+    speckle(g, S, rnd, 200, 50, 10, 90, 8, 1);
   },
+  wall(g, S, rnd) { tiles(g, S, rnd, 3, 190, 30, 78, '#c9d3d8'); },
+  plastic(g, S) { g.fillStyle = '#7b5cff'; g.fillRect(0, 0, S, S); },
 };
 
-const ROUGH: Record<Surface | 'cliff', number> = { wall: 0.9, paver: 0.85, stone: 0.8, mud: 0.5, slate: 0.35, ice: 0.08, moss: 0.95, wood: 0.75, rock: 0.9, cliff: 0.95 };
-const TILE: Record<Surface | 'cliff', number> = { wall: 3, paver: 2.4, stone: 3, mud: 3.5, slate: 2.2, ice: 4, moss: 3, wood: 1.6, rock: 1.8, cliff: 4 };
+const ROUGH: Record<Surface, number> = { tile: 0.35, wet: 0.06, mat: 0.95, porcelain: 0.12, water: 0.04, soap: 0.3, wood: 0.7, towel: 0.95, marble: 0.2, paper: 0.9, plastic: 0.35, wall: 0.3 };
+const TILE: Record<Surface, number> = { tile: 3, wet: 3, mat: 1.5, porcelain: 4, water: 2.4, soap: 2, wood: 1.6, towel: 2.2, marble: 4, paper: 1.2, plastic: 2, wall: 3 };
+/** Collision-only: these get a proper mesh in gimmicks.ts. */
+const HIDDEN = new Set<Surface>(['paper', 'plastic']);
+const ROUNDED = new Set<Surface>(['porcelain', 'soap', 'water']);
 
-function makeMaterial(kind: Surface | 'cliff', seed: number) {
+function makeMaterial(kind: Surface, seed: number) {
   const S = 256;
   const c = document.createElement('canvas');
   c.width = c.height = S;
@@ -282,41 +278,48 @@ function makeMaterial(kind: Surface | 'cliff', seed: number) {
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 4;
-  return new THREE.MeshStandardMaterial({ map: t, roughness: ROUGH[kind], metalness: 0, envMapIntensity: kind === 'ice' || kind === 'slate' ? 1.3 : 0.6 });
+  const glossy = kind === 'porcelain' || kind === 'water' || kind === 'wet' || kind === 'marble' || kind === 'tile' || kind === 'wall';
+  return new THREE.MeshStandardMaterial({ map: t, roughness: ROUGH[kind], metalness: 0, envMapIntensity: glossy ? 1.2 : 0.6 });
 }
 
 export function buildArenaMeshes(scene: THREE.Scene): void {
-  const mats = new Map<Surface | 'cliff', THREE.MeshStandardMaterial>();
-  const mat = (k: Surface | 'cliff') => {
+  const mats = new Map<Surface, THREE.MeshStandardMaterial>();
+  const mat = (k: Surface) => {
     if (!mats.has(k)) mats.set(k, makeMaterial(k, 7 + mats.size * 131));
     return mats.get(k)!;
   };
   for (const b of blocks) {
-    const geo = new THREE.BoxGeometry(b.hx * 2, b.hy * 2, b.hz * 2);
+    if (HIDDEN.has(b.surf)) continue;
+    let geo: THREE.BufferGeometry;
+    let material: THREE.Material | THREE.Material[];
+    if (ROUNDED.has(b.surf)) {
+      // porcelain and soap read as moulded, not cut
+      geo = new RoundedBoxGeometry(b.hx * 2, b.hy * 2, b.hz * 2, 3, Math.min(0.35, b.hx * 0.9, b.hz * 0.9, b.hy * 0.9));
+      material = mat(b.surf);
+    } else {
+      geo = new THREE.BoxGeometry(b.hx * 2, b.hy * 2, b.hz * 2);
+      const side = b.surf === 'marble' ? mat('wood') : mat(b.surf); // the vanity is a wooden cabinet under marble
+      material = [side, side, mat(b.surf), side, side, side];
+    }
     const uv = geo.attributes.uv as THREE.BufferAttribute;
     const pos = geo.attributes.position as THREE.BufferAttribute;
     const nrm = geo.attributes.normal as THREE.BufferAttribute;
-    const top = TILE[b.surf], side = b.surf === 'rock' || b.surf === 'wall' ? TILE[b.surf] : TILE.cliff;
+    const k = TILE[b.surf];
     for (let i = 0; i < uv.count; i++) {
       const nx = Math.abs(nrm.getX(i)), ny = Math.abs(nrm.getY(i));
-      const k = ny > 0.5 ? top : side;
-      const u = (nx > 0.5 ? pos.getZ(i) : pos.getX(i)) + (ny > 0.5 ? b.cx : 0);
-      // side faces: v=1 at the top edge so the moss lip sits on the rim
-      const v = ny > 0.5 ? pos.getZ(i) + b.cz : pos.getY(i) - b.hy;
-      uv.setXY(i, u / k, ny > 0.5 ? v / k : 1 + v / k);
+      const u = (nx > 0.5 ? pos.getZ(i) + b.cz : pos.getX(i) + b.cx);
+      const v = ny > 0.5 ? pos.getZ(i) + b.cz : pos.getY(i) + b.cy;
+      uv.setXY(i, u / k, v / k);
     }
-    // BoxGeometry groups: +x, -x, +y, -y, +z, -z
-    const sideMat = b.surf === 'rock' || b.surf === 'wall' ? mat(b.surf) : mat('cliff');
-    const m = new THREE.Mesh(geo, [sideMat, sideMat, mat(b.surf), sideMat, sideMat, sideMat]);
+    const m = new THREE.Mesh(geo, material);
     m.position.set(b.cx, b.cy, b.cz);
     m.rotation.x = b.a;
     m.receiveShadow = true;
-    m.castShadow = b.surf === 'rock';
+    m.castShadow = b.surf !== 'tile' && b.surf !== 'wet' && b.surf !== 'mat' && b.surf !== 'wall';
     scene.add(m);
   }
 
-  // ground beyond the walls, so the arena sits in a landscape rather than floating
-  const outside = new THREE.Mesh(new THREE.PlaneGeometry(160, 160), new THREE.MeshStandardMaterial({ color: 0x2c3a2a, roughness: 1 }));
-  outside.rotation.x = -Math.PI / 2; outside.position.y = -0.02; outside.receiveShadow = true;
-  scene.add(outside);
+  const under = new THREE.Mesh(new THREE.PlaneGeometry(160, 160), new THREE.MeshStandardMaterial({ color: 0x1b1f26, roughness: 1 }));
+  under.rotation.x = -Math.PI / 2; under.position.y = -0.05;
+  scene.add(under);
 }

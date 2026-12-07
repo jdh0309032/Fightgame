@@ -88,7 +88,7 @@ export function resolveCombat(slimes: Slime[], dt: number, out: CombatEvent[]) {
   for (let i = 0; i < slimes.length; i++) {
     for (let j = i + 1; j < slimes.length; j++) {
       const a = slimes[i], b = slimes[j];
-      if (!a.alive || !b.alive || (a.remote && b.remote)) continue;
+      if (!a.alive || !b.alive || a.transitT > 0 || b.transitT > 0 || (a.remote && b.remote)) continue;
       const cd = Math.hypot(a.com[0] - b.com[0], a.com[1] - b.com[1], a.com[2] - b.com[2]);
       if (cd > (a.radius + b.radius) * 2) continue;
       if (contacts(a, b) === 0) continue;

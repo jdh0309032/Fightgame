@@ -1,4 +1,4 @@
-import { collideSphere, groundBelow, type Contact } from './arena';
+import { collideSphere, groundBelow, ROOM, type Contact } from './arena';
 
 /** Player-tweakable feel (0..1). */
 export const tune = { viscosity: 0.4, gather: 0.45, edgeHold: 0.5 };
@@ -7,6 +7,9 @@ export const N = 16;
 export const BASE_MASS = 1;
 export const MIN_MASS = 0.32;
 export const RESPAWN_MASS = 0.5;
+/** Hard size cap (10 L): keeps the biggest goo inside the room. */
+export const MAX_MASS = 40;
+const MAX_RISE = 10, MAX_FALL = 30, MAX_RUN = 16; // node speed limits (m/s)
 export const SUBSTEPS = 4;
 const GRAVITY = -16;
 const TURN_RATE = 2.4;          // rad/s, max heading change
@@ -60,6 +63,8 @@ export class Slime {
 
   alive = true;
   respawnT = 0;
+  /** Inside a pipe (gimmick): not simulated or drawn until it pops out. */
+  transitT = 0;
   id = '';
   /** Driven by another client's broadcast; we only render it and collide against it. */
   remote = false;
@@ -264,6 +269,9 @@ export class Slime {
       if (hl > 1e-3) { hx /= hl; hz /= hl; }
       hang = (1 - this.groundedRatio) * lerp(26, 6, tune.edgeHold);
     }
+    // the upward part of bunching only reshapes the body: zero-mean, so it can't lift the whole slime
+    let bunchLift = 0;
+    if (bunch > 0) { for (let i = 0; i < N; i++) bunchLift += Math.max(0, gpy - this.x[i * 3 + 1]); bunchLift /= N; }
     for (let i = 0; i < N; i++) {
       const o = i * 3;
       const rx = this.x[o] - cx, ry = this.x[o + 1] - cy, rz = this.x[o + 2] - cz;
@@ -280,10 +288,10 @@ export class Slime {
         // gather toward the centre, plus a forward lean that fades at top speed (no free thrust)
         ax += ((cx - this.x[o]) + (gpx - cx) * capF) * bunch;
         az += ((cz - this.x[o + 2]) + (gpz - cz) * capF) * bunch;
-        ay += Math.max(0, gpy - this.x[o + 1]) * bunch * 1.4;
+        ay += (Math.max(0, gpy - this.x[o + 1]) - bunchLift) * bunch * 1.4;
       }
       // a puddle that got too flat heaps its middle back up (surface tension rounding the mound)
-      if (domeLift > 0) {
+      if (domeLift > 0 && this.groundedCount > 0) { // only the floor can hold a mound up
         const hd = Math.hypot(rx, rz) / maxHd;   // inner nodes are held up into a mound
         if (hd < 0.8) {
           const want = this.minY + this.nodeR + SHAPE_H * this.scale * 1.5 * (1 - hd / 0.8);
@@ -361,6 +369,14 @@ export class Slime {
       const tx = mx - contact.nx * dn, ty = my - contact.ny * dn, tz = mz - contact.nz * dn;
       this.p[o] -= tx * k; this.p[o + 1] -= ty * k; this.p[o + 2] -= tz * k;
     }
+    // hard room bounds: deep overlaps can't squeeze a big body out through a wall
+    const bx = ROOM.x - r, bz = ROOM.z - r;
+    for (let i = 0; i < N; i++) {
+      const o = i * 3;
+      if (this.p[o] > bx) this.p[o] = bx; else if (this.p[o] < -bx) this.p[o] = -bx;
+      if (this.p[o + 2] > bz) this.p[o + 2] = bz; else if (this.p[o + 2] < -bz) this.p[o + 2] = -bz;
+      if (this.p[o + 1] > ROOM.y) this.p[o + 1] = ROOM.y;
+    }
     this.groundedCount = gc;
     if (gc > 0) this.floorFric = fs / gc;
     this.groundedRatio = gc / N;
@@ -375,6 +391,10 @@ export class Slime {
       this.v[o] = (this.p[o] - this.x[o]) * inv;
       this.v[o + 1] = (this.p[o + 1] - this.x[o + 1]) * inv;
       this.v[o + 2] = (this.p[o + 2] - this.x[o + 2]) * inv;
+      // depenetration from a deep overlap must not turn into a launch
+      if (this.v[o + 1] > MAX_RISE) this.v[o + 1] = MAX_RISE; else if (this.v[o + 1] < -MAX_FALL) this.v[o + 1] = -MAX_FALL;
+      const hs = Math.hypot(this.v[o], this.v[o + 2]);
+      if (hs > MAX_RUN) { this.v[o] *= MAX_RUN / hs; this.v[o + 2] *= MAX_RUN / hs; }
       mx += this.v[o]; my += this.v[o + 1]; mz += this.v[o + 2];
       this.x[o] = this.p[o]; this.x[o + 1] = this.p[o + 1]; this.x[o + 2] = this.p[o + 2];
     }
@@ -419,7 +439,7 @@ function solveBetween(a: Slime, b: Slime) {
 
 /** One fixed step (1/60) split into SUBSTEPS. */
 export function stepPhysics(slimes: Slime[], dt: number) {
-  const live = slimes.filter((s) => s.alive);
+  const live = slimes.filter((s) => s.alive && s.transitT <= 0);
   const own = live.filter((s) => !s.remote);
   for (const s of own) s.preFrame(dt);
   const h = dt / SUBSTEPS;
