@@ -1,4 +1,5 @@
 import { Slime, N } from './xpbd';
+import { connectLan } from './lanRoom';
 
 /**
  * Realtime play over the artifact `room` capability.
@@ -59,7 +60,7 @@ export class Net {
 
   async start() {
     const c = (window as unknown as { claude?: { use?: (n: string) => Promise<unknown> } }).claude;
-    if (!c?.use) { this.status = 'claude.ai 밖'; return; }
+    if (!c?.use) { await this.startLan(); return; }
     let room: RoomNs | null = null;
     try { room = (await c.use('room')) as RoomNs | null; } catch { room = null; }
     if (!room) { this.status = '멀티 미지원 화면'; return; }
@@ -67,6 +68,16 @@ export class Net {
     this.status = '';
     room.onConnection((ok) => { this.online = ok; }, (e) => { this.status = '연결 거부 ' + ((e as { code?: string })?.code ?? ''); });
     room.onPeers(() => {}, (e) => { this.status = '끊김 ' + (e?.code ?? ''); this.room = null; this.online = false; this.dropAll(); });
+  }
+
+  /** Outside claude.ai: try the same-Wi-Fi relay served next to the page (server/lan.mjs). */
+  private async startLan() {
+    if (!/^https?:$/.test(location.protocol)) { this.status = '파일로 열림'; return; }
+    const room = await connectLan(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
+    if (!room) { this.status = '같은 와이파이 서버 없음'; return; }
+    this.room = room;
+    this.status = '';
+    room.onConnection((ok) => { this.online = ok; });
   }
 
   /** Our slime lost mass to a remote winner: tell its owner. */
