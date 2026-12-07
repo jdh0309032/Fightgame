@@ -71,6 +71,9 @@ export class SlimeSurface {
   private bubbles: { mesh: THREE.Mesh; node: number; k: number; ph: number; r: number }[] = [];
   private time = Math.random() * 10;
 
+  /** Everything this surface put in the scene (for render passes that must leave slimes out). */
+  objects(): THREE.Object3D[] { return [this.mc, this.eyes, ...this.bubbles.map((b) => b.mesh)]; }
+
   constructor(scene: THREE.Scene, color: number) {
     this.material = makeSlimeMaterial(color);
     this.mc = new MarchingCubes(RES, this.material, false, false, 24000);

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { buildArenaMeshes, groundBelow, randomGroundPoint, FALL_Y, SPAWNS } from './arena';
+import { buildArenaMeshes, groundBelow, randomGroundPoint, FALL_Y, SPAWNS, ROOM, ZONE } from './arena';
 import { Slime, stepPhysics, tune, N, BASE_MASS, RESPAWN_MASS, MIN_MASS, MAX_MASS } from './xpbd';
 import { SlimeSurface, makeSlimeMaterial } from './metaballSurface';
 import { resolveCombat, resetCombat, type CombatEvent } from './combatRules';
@@ -12,44 +12,63 @@ import { Gimmicks } from './gimmicks';
 
 const RESPAWN_DELAY = 1.8;
 const FIXED_DT = 1 / 60;
-const PELLETS = 30;
+const PELLETS = 60;
 const PELLET_MASS = 0.07;
 
 // ---------- renderer / scene ----------
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
 renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMapping = THREE.AgXToneMapping;
 renderer.toneMappingExposure = 1.05;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
 document.body.prepend(renderer.domElement);
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x0b0c0e);
-scene.fog = new THREE.Fog(0x0b0c0e, 70, 140);
+scene.background = new THREE.Color(0x1b1916);
+scene.fog = new THREE.Fog(0x1b1916, 90, 170);
 const pmrem = new THREE.PMREMGenerator(renderer);
 scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-scene.environmentIntensity = 0.45;
+scene.environmentIntensity = 0.35;
 
-scene.add(new THREE.HemisphereLight(0xffe9d2, 0x1a1512, 0.35));
-// soft daylight from the frosted window, then warm downlights pooling on the dark floor
-const sun = new THREE.DirectionalLight(0xfff1e0, 1.3);
-sun.position.set(-14, 36, -16);
+// a bright, soft-lit bathroom: sky fill, a big soft key from above-left, recessed warm downlights
+scene.add(new THREE.HemisphereLight(0xfff6ea, 0x6e6152, 0.75));
+const sun = new THREE.DirectionalLight(0xfff4e6, 1.6);
+sun.position.set(-22, 50, -14);
 sun.target.position.set(0, 0, 0);
 sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
-Object.assign(sun.shadow.camera, { left: -32, right: 32, top: 38, bottom: -38, near: 1, far: 100 });
-sun.shadow.bias = -0.0005;
+Object.assign(sun.shadow.camera, { left: -ROOM.x - 4, right: ROOM.x + 4, top: ROOM.z + 4, bottom: -ROOM.z - 4, near: 1, far: 130 });
+sun.shadow.bias = -0.0004;
+sun.shadow.normalBias = 0.04;
+sun.shadow.radius = 5;
 scene.add(sun, sun.target);
-for (const [x, z] of [[-12, 19], [13, 21], [13, -19], [-14, -20], [0, 4], [0, -12]]) {
-  const spot = new THREE.SpotLight(0xffc98f, 900, 34, 0.62, 0.75, 1.8);
-  spot.position.set(x, 18, z);
-  spot.target.position.set(x, 0, z);
-  scene.add(spot, spot.target);
+{
+  const { toilet: OT, vanity: OV, tub: OB, shower: OS } = ZONE;
+  for (const [x, z] of [[-12 + OT[0], 19 + OT[1]], [13 + OV[0], 21 + OV[1]], [13 + OB[0], -19 + OB[1]], [-14 + OS[0], -20 + OS[1]],
+    [0, 14], [0, -14], [-18, 0], [18, 0]]) {
+    const spot = new THREE.SpotLight(0xffd7a8, 420, 40, 0.7, 0.9, 1.6);
+    spot.position.set(x, 20, z);
+    spot.target.position.set(x, 0, z);
+    scene.add(spot, spot.target);
+  }
 }
 
-buildArenaMeshes(scene);
+/** Reflections of the room itself: once the furniture has loaded, bake the bathroom into the environment map. */
+function bakeRoomReflections() {
+  const hidden: THREE.Object3D[] = [];
+  for (const s of surfaces.values()) for (const o of s.objects()) if (o.visible) { o.visible = false; hidden.push(o); }
+  const old = scene.environment;
+  scene.environment = null;
+  const rt = pmrem.fromScene(scene, 0.02, 0.5, 200, { position: new THREE.Vector3(0, 7, 0) });
+  for (const o of hidden) o.visible = true;
+  scene.environment = rt.texture;
+  scene.environmentIntensity = 0.9;
+  if (old && old !== rt.texture) old.dispose();
+}
+
+buildArenaMeshes(scene).then(() => { setTimeout(bakeRoomReflections, 400); setTimeout(bakeRoomReflections, 2500); });
 const gimmicks = new Gimmicks(scene);
 const trail = new SlimeTrail(scene);
 
@@ -68,6 +87,8 @@ const roster: { name: string; color: number; persona?: 'biter' | 'pouncer' | 'co
   { name: '물기', color: 0xff4f64, persona: 'biter' },
   { name: '덮치기', color: 0xb17bff, persona: 'pouncer' },
   { name: '줍기', color: 0xffcf3d, persona: 'collector' },
+  { name: '쫓기', color: 0x39e07a, persona: 'biter' },
+  { name: '모으기', color: 0xff9ad5, persona: 'collector' },
 ];
 const slimes = roster.map((r, i) => new Slime(r.name, r.color, i === 0));
 slimes[0].id = Math.random().toString(36).slice(2, 10);
@@ -181,7 +202,7 @@ function startGame() {
   resetCombat();
   resetFlows();
   trail.reset();
-  slimes.forEach((s, i) => { spawnSlime(s, [0, 1, 4, 3][i], BASE_MASS, i > 0); peak.set(s, BASE_MASS); });
+  slimes.forEach((s, i) => { spawnSlime(s, [0, 1, 4, 3, 10, 11][i] ?? i, BASE_MASS, i > 0); peak.set(s, BASE_MASS); });
   pellets.forEach(placePellet);
   camTarget.copy(new THREE.Vector3(player.com[0], player.com[1], player.com[2]));
 }
@@ -240,8 +261,8 @@ function updateCamera(dt: number, snap = false) {
   const dist = THREE.MathUtils.clamp(halfW / (tanV * aspect), 22, 60);
   let tx = camTarget.x, ty = camTarget.y, tz = camTarget.z;
   if (player.alive) {
-    tx = player.com[0] * 0.6; // lean toward arena centre so both sides stay visible
-    ty = player.com[1]; tz = Math.max(player.com[2], -18); // don't frame the void past the near wall
+    tx = THREE.MathUtils.clamp(player.com[0], -ROOM.x + 5, ROOM.x - 5); // follow sideways all the way to the walls
+    ty = player.com[1]; tz = Math.max(player.com[2], -ROOM.z + 11); // don't frame the void past the near wall
   }
   const k = snap ? 1 : 1 - Math.exp(-dt * 3.5);
   camTarget.x += (tx - camTarget.x) * k;
@@ -249,7 +270,7 @@ function updateCamera(dt: number, snap = false) {
   camTarget.z += (tz - camTarget.z) * k;
   const el = THREE.MathUtils.degToRad(56);
   camera.position.set(camTarget.x, camTarget.y + dist * Math.sin(el), camTarget.z - dist * Math.cos(el));
-  camera.lookAt(camTarget.x, camTarget.y, camTarget.z + 5.5);
+  camera.lookAt(camTarget.x, camTarget.y, camTarget.z + 3.5);
   camera.updateProjectionMatrix();
 }
 
