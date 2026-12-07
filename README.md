@@ -38,3 +38,7 @@ npm run lan
 - **헤어드라이어**: 방 가운데를 가로지르는 바람.
 - 체중계·슬리퍼·빨래 바구니·휴지·휴지통·변기솔·비누 등 장애물과 발판, 물웅덩이(미끄러움), 욕실 매트(잘 붙음).
 - 완전히 겹치면 큰 쪽이 바로 삼킵니다. 최대 크기 10 L.
+
+## Asset credits
+
+Floor/wall textures and furniture/decor models (`src/assets/`) are from [Poly Haven](https://polyhaven.com) under CC0, compressed with glTF Transform (meshopt + WebP).

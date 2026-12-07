@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { TEXTURES, loadTex, loadModel, type ModelName, type TexSet } from './assets';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 
 /** What a surface is made of: drives friction and look. */
@@ -14,6 +15,8 @@ export interface Block {
   a: number; ca: number; sa: number;
   surf: Surface;
   fric: number;
+  /** false: collision only, drawn by a dedicated mesh. */
+  vis?: boolean;
 }
 
 export interface Contact { nx: number; ny: number; nz: number; depth: number; hit: boolean; fric: number; side: boolean; sideWall: boolean }
@@ -24,6 +27,14 @@ function box(x0: number, x1: number, z0: number, z1: number, top: number, surf: 
   const hy = (top - bottom) / 2;
   blocks.push({ cx: (x0 + x1) / 2, cy: bottom + hy, cz: (z0 + z1) / 2, hx: (x1 - x0) / 2, hy, hz: (z1 - z0) / 2, a: 0, ca: 1, sa: 0, surf, fric: FRICTION[surf] });
 }
+
+/** The block just added is drawn elsewhere (smooth fixture or a model). */
+function hide() { blocks[blocks.length - 1].vis = false; }
+
+/** Decorative models: placement only, collision is added next to each with box(). */
+export interface PropPlace { name: ModelName; x: number; y: number; z: number; s: number; ry: number }
+export const PROPS: PropPlace[] = [];
+const prop = (name: ModelName, x: number, y: number, z: number, s: number, ry = 0) => PROPS.push({ name, x, y, z, s, ry });
 
 /** Thin tilted slab whose top surface goes from (z0, y0) to (z1, y1). */
 function ramp(x0: number, x1: number, z0: number, y0: number, z1: number, y1: number, surf: Surface, thick = 0.6) {
@@ -50,7 +61,7 @@ export const SHOWER = { area: [-20, -8, -26, -14] as const, drain: [-14, -20] as
 export const FLOOR_DRAIN = SHOWER.drain;
 export const DRYER = { at: [18.2, -4] as const, zone: [-6, 16.1, -6.2, -1.8] as const, dir: -1 };
 export const TP_ROLL = { x0: -3, x1: 1, z: 14.8, r: 0.8 };
-export const TRASH = { x: -17.6, z: 7.2, r: 1.4, h: 4.5 };
+export const TRASH = { x: -17.4, z: -10.4, r: 1.4, h: 4.5 };
 export const PUMP = { x: 18.2, z: 24.4, r: 0.7, h: 2.3 };   // soap pump on the vanity (h above the counter)
 export const CUP = { x: 8.4, z: 24.6, r: 0.65, h: 1.8 };
 
@@ -75,20 +86,20 @@ box(-8.6, -6, 17.5, 21, 1, 'wood');                  // step stool up to the rim
 box(-18.4, -16.4, 16, 18, 3.6, 'solid');             // toilet brush holder
 
 // vanity: marble counter with a sunken basin; a towel hangs down to the floor as a ramp
-box(6, 11, 18, 26, 3.4, 'marble');
-box(15, 20, 18, 26, 3.4, 'marble');
-box(11, 15, 18, 20, 3.4, 'marble');
-box(11, 15, 24, 26, 3.4, 'marble');
-box(11, 15, 20, 24, SINK.floorY, 'porcelain');
+box(6, 11, 18, 26, 3.4, 'marble'); hide();
+box(15, 20, 18, 26, 3.4, 'marble'); hide();
+box(11, 15, 18, 20, 3.4, 'marble'); hide();
+box(11, 15, 24, 26, 3.4, 'marble'); hide();
+box(11, 15, 20, 24, SINK.floorY, 'porcelain'); hide();
 ramp(6.2, 8.8, 6, 0, 18, 3.4, 'towel', 1.2);
 box(PUMP.x - PUMP.r, PUMP.x + PUMP.r, PUMP.z - PUMP.r, PUMP.z + PUMP.r, 3.4 + PUMP.h, 'solid', 3);
 box(CUP.x - CUP.r, CUP.x + CUP.r, CUP.z - CUP.r, CUP.z + CUP.r, 3.4 + CUP.h, 'solid', 3);
 
 // bathtub with soapy foam inside; a wooden step to get in
-box(6, 7.6, -26, -12, TUB.rimY, 'marble');
-box(18.4, 20, -26, -12, TUB.rimY, 'marble');
-box(7.6, 18.4, -26, -24.4, TUB.rimY, 'marble');
-box(7.6, 18.4, -13.6, -12, TUB.rimY, 'marble');
+box(6, 7.6, -26, -12, TUB.rimY, 'porcelain'); hide();
+box(18.4, 20, -26, -12, TUB.rimY, 'porcelain'); hide();
+box(7.6, 18.4, -26, -24.4, TUB.rimY, 'porcelain'); hide();
+box(7.6, 18.4, -13.6, -12, TUB.rimY, 'porcelain'); hide();
 box(7.6, 18.4, -24.4, -13.6, TUB.floorY, 'soap');
 box(3.5, 6, -20, -16.5, 1.2, 'wood');
 
@@ -100,14 +111,32 @@ box(-20, -12, -14.15, -13.85, 7, 'glass', -0.5);
 box(-1, 2, -18.5, -17, 0.45, 'soap', -0.5);         // a dropped bar of soap
 box(TP_ROLL.x0, TP_ROLL.x1, TP_ROLL.z - 0.75, TP_ROLL.z + 0.75, TP_ROLL.r * 2, 'solid', -0.5); // toilet roll on its side
 box(TRASH.x - TRASH.r, TRASH.x + TRASH.r, TRASH.z - TRASH.r, TRASH.z + TRASH.r, TRASH.h, 'solid', -0.5);
-box(15, 19.6, 1.5, 7.5, 3, 'wicker', -0.5);          // laundry basket, a towel heaped on top
+box(15, 19.6, 1.5, 7.5, 3, 'wicker', -0.5); hide();  // laundry basket (model)
 box(16.2, 19.6, DRYER.at[1] - 0.9, DRYER.at[1] + 0.9, 1.6, 'solid', -0.5); // hair dryer body (drawn in gimmicks.ts)
 
+// furniture and decor (Poly Haven models)
+prop('mirror', 13, 4.2, 25.85, 11, Math.PI);
+prop('shelf', -1.5, 0, 24.6, 5.6, Math.PI);
+box(-4.7, 1.7, 23.2, 26, 10.5, 'solid', -0.5);
+prop('sideboard', -18.7, 0, 9, 5, Math.PI / 2);
+box(-20, -17.4, 2.9, 15.1, 3.4, 'solid', -0.5);
+prop('brassVase', -18.7, 3.4, 5, 6);
+box(-19.4, -18, 4.3, 5.7, 7.4, 'solid', 3);
+prop('ceramicVase', -18.7, 3.4, 12.8, 7);
+box(-19.4, -18, 12.1, 13.5, 6.1, 'solid', 3);
+prop('plant1', -17.6, 0, 23.6, 6.5);
+box(-19.4, -15.8, 21.8, 25.4, 3, 'solid', -0.5);
+prop('plant2', 17.4, 0, -8.8, 5.5);
+box(15.8, 19, -10.4, -7.2, 2.4, 'solid', -0.5);
+prop('plunger', -17.4, 0, 19.9, 7, 0.4);
+box(-18, -16.8, 19.3, 20.5, 1, 'solid', -0.5);
+prop('basket', 17.3, 0, 4.5, 12, Math.PI / 2);
+
 // walls (the camera-side one is a low skirting so it doesn't hide the floor)
-box(-20.6, -20, -26.6, 26.6, 8, 'wall');
-box(20, 20.6, -26.6, 26.6, 8, 'wall');
+box(-20.6, -20, -26.6, 26.6, 12, 'wall');
+box(20, 20.6, -26.6, 26.6, 12, 'wall');
 box(-20.6, 20.6, -26.6, -26, 1.2, 'wall');
-box(-20.6, 20.6, 26, 26.6, 11, 'wall');
+box(-20.6, 20.6, 26, 26.6, 22, 'wall');
 
 export const ARENA_BLOCKS: readonly Block[] = blocks;
 export const FALL_Y = -5;
@@ -330,11 +359,32 @@ const ROUGH: Record<Surface, number> = { tile: 0.12, wet: 0.04, mat: 0.98, porce
 const TILE: Record<Surface, number> = { tile: 9, wet: 9, mat: 3, porcelain: 4, water: 2.4, soap: 3, wood: 3, towel: 3, marble: 7, solid: 2, glass: 2, scale: 5.5, wicker: 2.4, wall: 9 };
 /** Collision-only: these get a proper mesh in gimmicks.ts. */
 const HIDDEN = new Set<Surface>(['solid', 'glass']);
-const ROUNDED = new Set<Surface>(['porcelain', 'soap', 'water']);
+const ROUNDED = new Set<Surface>(['porcelain', 'soap', 'water', 'wood', 'towel']);
 const POLISHED = new Set<Surface>(['tile', 'wet', 'marble', 'porcelain', 'scale']);
 const PLUSH = new Set<Surface>(['mat', 'towel', 'wicker', 'wall', 'wood']);
 
+/** Photo-scanned surfaces (Poly Haven); the rest are painted below. Repeat is in world units. */
+const SCANNED: Partial<Record<Surface, { set: TexSet; rep: number; color?: number; normal?: number; rough?: number; coat?: number }>> = {
+  tile: { set: TEXTURES.stone, rep: 22, coat: 0.6 },
+  wall: { set: TEXTURES.tiles, rep: 8, normal: 1.2 },
+  wood: { set: TEXTURES.wood, rep: 7, color: 0x8a6a52, rough: 0.45 },
+  wet: { set: TEXTURES.mosaic, rep: 9, color: 0xe4e8ea, rough: 0.12, coat: 1 },
+  mat: { set: TEXTURES.terry, rep: 3, color: 0x3a3733, rough: 1, normal: 2 },
+  towel: { set: TEXTURES.terry, rep: 2, color: 0xefe7da, rough: 1, normal: 2 },
+};
+
+function scannedMaterial(kind: Surface) {
+  const d = SCANNED[kind]!;
+  const m = new THREE.MeshPhysicalMaterial({ color: d.color ?? 0xffffff, roughness: d.rough ?? 1, envMapIntensity: 0.8 });
+  if (d.set.map) m.map = loadTex(d.set.map, true);
+  if (d.set.normal) { m.normalMap = loadTex(d.set.normal, false); m.normalScale.setScalar(d.normal ?? 1); }
+  if (d.set.rough) m.roughnessMap = loadTex(d.set.rough, false);
+  if (d.coat) { m.clearcoat = d.coat; m.clearcoatRoughness = 0.08; }
+  return m;
+}
+
 function makeMaterial(kind: Surface, seed: number) {
+  if (SCANNED[kind]) return scannedMaterial(kind);
   const S = 512;
   const c = document.createElement('canvas');
   c.width = c.height = S;
@@ -356,12 +406,18 @@ function makeMaterial(kind: Surface, seed: number) {
 
 export function buildArenaMeshes(scene: THREE.Scene): void {
   const mats = new Map<Surface, THREE.MeshStandardMaterial>();
+  const puddle = new THREE.MeshPhysicalMaterial({ color: 0xbfd2dc, roughness: 0.02, metalness: 0.1, transparent: true, opacity: 0.3, clearcoat: 1, depthWrite: false });
   const mat = (k: Surface) => {
     if (!mats.has(k)) mats.set(k, makeMaterial(k, 7 + mats.size * 131));
     return mats.get(k)!;
   };
   for (const b of blocks) {
-    if (HIDDEN.has(b.surf)) continue;
+    if (HIDDEN.has(b.surf) || b.vis === false) continue;
+    if (b.surf === 'wet' && b.hx < 5) { // puddles: a thin glossy film, not a slab
+      const film = new THREE.Mesh(new THREE.CircleGeometry(1, 40), puddle);
+      film.rotation.x = -Math.PI / 2; film.scale.set(b.hx * 1.05, b.hz * 1.05, 1); film.position.set(b.cx, 0.025, b.cz);
+      film.receiveShadow = true; scene.add(film); continue;
+    }
     let geo: THREE.BufferGeometry;
     let material: THREE.Material | THREE.Material[];
     if (ROUNDED.has(b.surf)) {
@@ -376,7 +432,7 @@ export function buildArenaMeshes(scene: THREE.Scene): void {
     const uv = geo.attributes.uv as THREE.BufferAttribute;
     const pos = geo.attributes.position as THREE.BufferAttribute;
     const nrm = geo.attributes.normal as THREE.BufferAttribute;
-    const k = TILE[b.surf];
+    const k = SCANNED[b.surf]?.rep ?? TILE[b.surf];
     for (let i = 0; i < uv.count; i++) {
       const nx = Math.abs(nrm.getX(i)), ny = Math.abs(nrm.getY(i));
       const u = (nx > 0.5 ? pos.getZ(i) + b.cz : pos.getX(i) + b.cx);
@@ -389,6 +445,45 @@ export function buildArenaMeshes(scene: THREE.Scene): void {
     m.receiveShadow = true;
     m.castShadow = b.surf !== 'tile' && b.surf !== 'wet' && b.surf !== 'mat' && b.surf !== 'wall';
     scene.add(m);
+  }
+
+  // ---- smooth fixtures drawn over their (hidden) collision boxes
+  const porcelain = new THREE.MeshPhysicalMaterial({ color: 0xfbfaf7, roughness: 0.08, clearcoat: 1, clearcoatRoughness: 0.04, envMapIntensity: 1.2 });
+  const rrect = (x0: number, x1: number, z0: number, z1: number, r: number, p: THREE.Path) => {
+    p.moveTo(x0 + r, z0); p.lineTo(x1 - r, z0); p.quadraticCurveTo(x1, z0, x1, z0 + r);
+    p.lineTo(x1, z1 - r); p.quadraticCurveTo(x1, z1, x1 - r, z1);
+    p.lineTo(x0 + r, z1); p.quadraticCurveTo(x0, z1, x0, z1 - r);
+    p.lineTo(x0, z0 + r); p.quadraticCurveTo(x0, z0, x0 + r, z0);
+    return p;
+  };
+  /** A rounded plate with an optional rounded hole, from y = bottom up to y = top, edges softened. */
+  const slab = (outer: number[], hole: number[] | null, bottom: number, top: number, bev: number, m: THREE.Material) => {
+    const sh = rrect(outer[0], outer[1], outer[2], outer[3], outer[4], new THREE.Shape()) as THREE.Shape;
+    if (hole) sh.holes.push(rrect(hole[0], hole[1], hole[2], hole[3], hole[4], new THREE.Path()));
+    const g = new THREE.ExtrudeGeometry(sh, { depth: top - bottom - bev * 2, bevelEnabled: true, bevelThickness: bev, bevelSize: bev, bevelOffset: -bev, bevelSegments: 4, curveSegments: 14 });
+    const mesh = new THREE.Mesh(g, m);
+    mesh.rotation.x = Math.PI / 2; // shape y -> world z, extrusion -> world -y
+    mesh.position.y = top - bev;
+    mesh.castShadow = mesh.receiveShadow = true;
+    scene.add(mesh);
+    return mesh;
+  };
+  // freestanding-look tub: one moulded shell
+  slab([6, 20, -26, -12, 1.8], [TUB.inner[0], TUB.inner[1], TUB.inner[2], TUB.inner[3], 1.5], 0, TUB.rimY, 0.3, porcelain);
+  // floating vanity: marble top with an undermount basin, wooden cabinet below
+  slab([6, 20, 18, 26, 0.35], [11.2, 14.8, 20.2, 23.8, 1.6], 2.1, 3.4, 0.1, mat('marble'));
+  const cab = new THREE.Mesh(new THREE.BoxGeometry(13.6, 1.55, 7.9), mat('wood'));
+  cab.position.set(13, 1.325, 22.05); cab.castShadow = cab.receiveShadow = true; scene.add(cab);
+  const prof = [[1, 0], [0.98, -0.22], [0.9, -0.55], [0.7, -0.84], [0.38, -0.98], [0, -1]].map(([r, y]) => new THREE.Vector2(r, y));
+  const basin = new THREE.Mesh(new THREE.LatheGeometry(prof, 48), new THREE.MeshPhysicalMaterial({ color: 0xfbfaf7, roughness: 0.08, clearcoat: 1, side: THREE.DoubleSide }));
+  basin.scale.set(1.85, 3.36 - SINK.floorY, 1.85); basin.position.set(13, 3.36, 22); basin.receiveShadow = true; scene.add(basin);
+
+  // ---- photo-scanned furniture and decor
+  for (const p of PROPS) {
+    loadModel(p.name).then((o) => {
+      o.scale.setScalar(p.s); o.rotation.y = p.ry; o.position.set(p.x, p.y, p.z);
+      scene.add(o);
+    }).catch(() => { /* decor only: the room still plays without it */ });
   }
 
   // dark skirting with a warm LED strip along the foot of every wall, and under the floating vanity

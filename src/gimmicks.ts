@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { TOILET, SINK, TUB, SHOWER, FLOOR_DRAIN, DRYER, TP_ROLL, TRASH, PUMP, CUP, groundBelow } from './arena';
+import { loadModel } from './assets';
 import { Slime, N, MIN_MASS } from './xpbd';
 
 /**
@@ -127,10 +128,6 @@ export class Gimmicks {
     const tap = cyl(0.22, 1.6, chrome); tap.position.set(SINK.drain[0], 4.2, 25.2); add(tap);
     const spout = cyl(0.16, 1.9, chrome); spout.rotation.x = Math.PI / 2; spout.position.set(SINK.drain[0], 4.9, 24.3); add(spout);
     for (const dx of [-1.4, 1.4]) { const h = cyl(0.3, 0.35, chrome); h.position.set(SINK.drain[0] + dx, 3.6, 25.3); add(h); }
-    const mirror = new THREE.Mesh(new THREE.PlaneGeometry(11, 6), new THREE.MeshStandardMaterial({ color: 0xd3e2ea, metalness: 1, roughness: 0.03 }));
-    mirror.position.set(13, 8, 25.96); mirror.rotation.y = Math.PI; scene.add(mirror);
-    const frame = new THREE.Mesh(new THREE.BoxGeometry(11.8, 6.8, 0.1), new THREE.MeshBasicMaterial({ color: 0xffd9a8 })); // backlit halo
-    frame.position.set(13, 8, 25.99); scene.add(frame);
     // cabinet doors + the drain pipe poking out under the basin
     const doorMat = new THREE.MeshStandardMaterial({ color: 0x2a1c14, roughness: 0.45 });
     for (const [x0, x1] of [[6.3, 10.8], [15.2, 19.7]]) {
@@ -163,8 +160,11 @@ export class Gimmicks {
       this.foamPos.push({ x, z, r: 0.3 + Math.random() * 0.5, ph: Math.random() * 6.28 });
     }
     scene.add(this.foam);
-    this.duckMesh = makeDuck();
+    this.duckMesh = new THREE.Group();
+    const stand = makeDuck();
+    this.duckMesh.add(stand);
     add(this.duckMesh);
+    loadModel('duck').then((o) => { o.scale.setScalar(9); this.duckMesh.remove(stand); this.duckMesh.add(o); }).catch(() => {});
 
     // ---------------- shower booth
     const glass = new THREE.MeshPhysicalMaterial({ color: 0xcfeaf5, roughness: 0.05, transparent: true, opacity: 0.22, metalness: 0, side: THREE.DoubleSide, depthWrite: false });
@@ -197,8 +197,6 @@ export class Gimmicks {
     const can = cyl(TRASH.r, TRASH.h, new THREE.MeshStandardMaterial({ color: 0x1d1f22, metalness: 0.7, roughness: 0.35 }), 32, TRASH.r * 0.9);
     can.position.set(TRASH.x, TRASH.h / 2, TRASH.z); add(can);
     const canLid = cyl(TRASH.r * 1.03, 0.25, chrome, 32); canLid.position.set(TRASH.x, TRASH.h + 0.1, TRASH.z); add(canLid);
-    const heap = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 12), new THREE.MeshStandardMaterial({ color: 0xd8cdbb, roughness: 0.95 }));
-    heap.scale.set(2.1, 0.45, 2.8); heap.position.set(17.3, 3.05, 4.5); add(heap);
 
     // ---------------- hair dryer lying on the floor, nozzle toward -x
     const dryer = new THREE.Group();
@@ -222,8 +220,6 @@ export class Gimmicks {
     const rack = cyl(0.12, 7, chrome); rack.rotation.x = Math.PI / 2; rack.position.set(19.75, 6.4, 11); scene.add(rack);
     const towel = new THREE.Mesh(new THREE.PlaneGeometry(5.6, 4), new THREE.MeshStandardMaterial({ color: 0xe9e2d6, roughness: 0.95, side: THREE.DoubleSide }));
     towel.rotation.y = -Math.PI / 2; towel.position.set(19.7, 4.5, 11); scene.add(towel);
-    const win = new THREE.Mesh(new THREE.PlaneGeometry(7, 3.6), new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfff3d6, emissiveIntensity: 0.9, roughness: 1 }));
-    win.position.set(-1, 8.6, 25.97); win.rotation.y = Math.PI; scene.add(win);
 
     // ---------------- splash / bubble particles
     this.splash = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 10, 8),
